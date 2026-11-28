@@ -256,7 +256,9 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    // Showcase (props.showcase) leaves out the tabs hidden for it in the sidebar's pick mode.
+    const hidden = props()?.showcase ? new Set(shared("demo.showcase")?.hidden_tabs ?? []) : null;
+    const shown = (space?.tabs ?? []).filter(tab => !hidden?.has(tab.id));
     this.trackArrivals(space, shown, cx);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;

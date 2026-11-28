@@ -5,7 +5,11 @@ const {join} = require('node:path');
 const vm = require('node:vm');
 const root = join(__dirname, '..');
 function load(name, overrides = {}) {
-  const code = readFileSync(join(root, 'mods', name, 'main.js'), 'utf8')
+  const main = readFileSync(join(root, 'mods', name, 'main.js'), 'utf8');
+  // The mod's own modules (import ... from "./x.js") go in first, exports stripped.
+  const local = [...main.matchAll(/^import .* from "\.\/(.+\.js)";$/gm)]
+    .map(m => readFileSync(join(root, 'mods', name, m[1]), 'utf8').replace(/^export /gm, '')).join('\n');
+  const code = local + '\n' + main
     .replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
   const context = {View: class {}, home: () => '/home/parker', appHome: () => '/config',
     props: () => ({}), shared: () => null, exec: async () => { throw Error('helper timed out'); },

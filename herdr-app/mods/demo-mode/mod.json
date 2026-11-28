@@ -1,1 +1,8 @@
-{ "place": "none", "title": "Demo mode", "overlay": { "width": 1, "height": 1 } }
+{
+  "place": "none",
+  "title": "Demo mode",
+  "overlay": { "width": 1, "height": 1 },
+  "palette": [
+    { "title": "Demo mode", "command": "mod.open", "args": { "name": "demo-mode" }, "words": "present showcase screen share demo tier" }
+  ]
+}

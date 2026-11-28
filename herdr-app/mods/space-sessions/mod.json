@@ -1,1 +1,8 @@
-{"place":"none","title":"Spaces and sessions","focusable":true}
+{
+  "place": "none",
+  "title": "Spaces and sessions",
+  "focusable": true,
+  "palette": [
+    { "title": "Showcase: choose what shows", "command": "space-sessions.demo-pick", "group": "Demo", "words": "demo showcase hide spaces tabs sidebar pick" }
+  ]
+}
