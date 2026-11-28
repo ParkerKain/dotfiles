@@ -7,9 +7,9 @@
 //
 // Showcase demo (props.showcase, from demo-mode): only the spaces picked for Showcase show, minus
 // the tabs hidden in them, and Cmd+] / Cmd+[ step through those agents only. Task lines stay off
-// (they name real tasks). "Showcase: choose what shows" (space-sessions.demo-pick) turns on pick
-// mode: clicking a space or tab shows or hides it, and Esc ends it. Outside Showcase pick mode lists
-// every space; inside Showcase it lists only what shows, so picking can't put a hidden name on screen.
+// (they name real tasks), and right-click menus don't open (their worktree list names branches).
+// "Showcase: choose what shows" (space-sessions.demo-pick) turns on pick mode outside Showcase:
+// clicking a space or tab shows or hides it, and Esc ends it. Inside Showcase it does nothing.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, props, shared, setShared, checking, setAgentOrder, openOverlay, nextCommand, terminals } from "herdr";
@@ -87,6 +87,8 @@ export default class SpaceSessions extends View {
     // Task titles by key, from ops-tasks. Failures keep the last good read; none at all shows no lines.
     this.tasks = [];
     this.picking = false;
+    // The guard also runs on a timer, since a hidden sidebar (Cmd+B) isn't rendered.
+    if (!this.sample && showcase()) cx.timer.every(400, () => this.guardShowcase());
     if (!this.sample && !showcase()) {
       this.loadTasks(cx);
       cx.timer.every(TASK_EVERY, cx => this.loadTasks(cx));
@@ -160,6 +162,7 @@ export default class SpaceSessions extends View {
   }
 
   togglePicking() {
+    if (showcase()) return;
     this.picking = !this.picking;
     if (this.picking) {
       if (this.hinting) this.endHints(false);
@@ -281,7 +284,9 @@ export default class SpaceSessions extends View {
     if (active && p.spaces.has(active.id) && tab && !p.hidden.has(tab.id)) return;
     if (Date.now() - (this.guardedAt ?? 0) < 500) return;
     this.guardedAt = Date.now();
-    const target = all.find(s => p.spaces.has(s.id) && (s.tabs ?? []).some(x => !p.hidden.has(x.id)));
+    // demo-mode's landing rule: stay in the active space when it has a shown tab.
+    const hasShown = s => p.spaces.has(s.id) && (s.tabs ?? []).some(x => !p.hidden.has(x.id));
+    const target = active && hasShown(active) ? active : all.find(hasShown);
     if (!target) return;
     const shownTabs = target.tabs.filter(x => !p.hidden.has(x.id));
     const next = shownTabs.find(x => x.active) ?? shownTabs[0];
@@ -321,7 +326,7 @@ export default class SpaceSessions extends View {
         : details.counts.working ? `${details.counts.working} working` : "";
       const heading = h_flex().id(`pick-${space.id}`).gap(5).items_center().px(5).py(4)
         .cursor_pointer().on_click((_e, cx) => { if (p) { this.pick("space", space.id); cx.notify(); } else this.act("space.select", {id:space.id}); })
-        .on_mouse_down("right", (_e,cx) => {cx.stop_propagation();if(!this.sample)openOverlay({mod:"menu",kind:"popup",width:200,height:260,props:{tab:"space",target:{id:space.id}}});})
+        .on_mouse_down("right", (_e,cx) => {cx.stop_propagation();if(!this.sample&&!showcase())openOverlay({mod:"menu",kind:"popup",width:200,height:260,props:{tab:"space",target:{id:space.id}}});})
         .child(div().id(`fold-${space.id}`).w(16).h(18).flex_none().flex().items_center().justify_center().rounded(4)
           .text_size(12).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(`${expanded ? "Collapse" : "Expand"} ${space.name}`)
@@ -363,7 +368,7 @@ export default class SpaceSessions extends View {
           .cursor_pointer().hover(s => s.bg(t.hover))
           .on_click((_e, cx) => { if (p) { if (spaceShown) { this.pick("tab", tab.id); cx.notify(); } } else this.act("tab.select", {id:tab.id}); })
           .opacity(tabShown ? 1 : 0.45)
-          .on_mouse_down("right", (_e,cx) => {cx.stop_propagation();if(!this.sample)openOverlay({mod:"menu",kind:"popup",width:200,props:{tab:"tab",target:{id:tab.id,space:space.id}}});})
+          .on_mouse_down("right", (_e,cx) => {cx.stop_propagation();if(!this.sample&&!showcase())openOverlay({mod:"menu",kind:"popup",width:200,props:{tab:"tab",target:{id:tab.id,space:space.id}}});})
           .bg(selected ? t.selected : "#00000000")
           .child(line)
           .when(Boolean(taskLine), el => el.child(taskLine));

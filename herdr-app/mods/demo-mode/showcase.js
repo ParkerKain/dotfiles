@@ -15,13 +15,12 @@ export const FAKE_DATA = ["ops-tasks", "day-view", "day-strip", "glances", "arti
 // folder, as Present does. Every mod in neither list (the call sheet, Jobs, anything added to the
 // layout later) is dropped, so a new panel can't bring real data into Showcase.
 export const SAFE = ["workspace-chrome", "usage-limits", "pane", "pane-header", "my-files", "my-changes"];
-// Layouts Showcase never copies: the demo tiers themselves, and Meeting (its call sheet is the point).
-const NOT_A_BASE = [PRESENT, SHOWCASE, "Meeting"];
+// Layouts Showcase copies: the ones whose sidebar is space-sessions, which filters what shows.
+const BASES = ["Parker", "Frosted"];
 
-// The layout to copy: the one showing, unless it's a demo tier or Meeting, then Parker.
+// The layout to copy: the one showing if it's a base, else Parker.
 export function baseFor(current, available) {
-  if (current && !NOT_A_BASE.includes(current) && available.includes(current)) return current;
-  return "Parker";
+  return BASES.includes(current) && available.includes(current) ? current : "Parker";
 }
 
 const modOf = (node) => node?.content?.mod;

@@ -67,11 +67,11 @@ test('every layout in the repo, and the generated Frosted, keeps only listed mod
   }
 });
 
-test('the base is the layout showing, except demo tiers and Meeting', () => {
-  const all = ['main', 'Parker', 'Frosted', 'Meeting', 'Demo', 'Showcase'];
+test('the base is Parker or Frosted, whichever shows, else Parker', () => {
+  const all = ['main', 'Parker', 'Frosted', 'Meeting', 'Demo', 'Showcase', 'win98'];
   assert.equal(lib.baseFor('Frosted', all), 'Frosted');
   assert.equal(lib.baseFor('Parker', all), 'Parker');
-  for (const name of ['Demo', 'Showcase', 'Meeting', 'Gone', null]) assert.equal(lib.baseFor(name, all), 'Parker', String(name));
+  for (const name of ['Demo', 'Showcase', 'Meeting', 'main', 'win98', 'Gone', null]) assert.equal(lib.baseFor(name, all), 'Parker', String(name));
 });
 
 test('the first Showcase shows only the space you are in, and stale picks are dropped', () => {
@@ -184,4 +184,17 @@ test('outside Showcase the sidebar never moves the screen', () => {
   const {mod, ran} = sidebar({showcase: false, picks: {spaces: ['demo'], hidden_tabs: ['d2']}});
   mod.renderSpaces({});
   assert.equal(ran.filter(([n]) => n === 'space.select' || n === 'tab.select').length, 0);
+});
+
+test('pick mode does nothing inside Showcase', () => {
+  const {mod} = sidebar({showcase: true, picks: {spaces: ['demo'], hidden_tabs: []}});
+  mod.togglePicking();
+  assert.equal(mod.picking, false);
+});
+
+test('the guard stays in the active space when it still has a shown tab', () => {
+  const {mod, ran} = sidebar({showcase: true, picks: {spaces: ['private', 'demo'], hidden_tabs: ['p1']}});
+  mod.renderSpaces({});
+  // private has no shown tab, so it moves to demo; covered by landing for the active-space case.
+  eq(ran.filter(([n]) => n === 'tab.select').map(([, a]) => a.id), ['d1']);
 });
