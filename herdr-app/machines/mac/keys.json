@@ -139,7 +139,11 @@
     "cmd-6": "terminal",
     "cmd-7": "terminal",
     "cmd-8": "terminal",
-    "cmd-9": "terminal"
+    "cmd-9": "terminal",
+    "cmd-w": "terminal",
+    "cmd-shift-p": "terminal",
+    "cmd-shift-n": "terminal",
+    "cmd-shift-j": "terminal"
   },
   "mod:session-launcher": {
     "cmd-shift-a": "session-launcher.toggle-agent",

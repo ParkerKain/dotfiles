@@ -271,7 +271,26 @@ export default class SpaceSessions extends View {
       .when(["working","blocked","done"].includes(agent.status), el => el.child(div().size(5).rounded(3).flex_none().bg(t[agent.status])));
   }
 
+  // In Showcase the screen may only show a picked space and an unhidden tab. Closing a tab, picking
+  // in pick mode or a layout switch from elsewhere can leave a hidden one showing; this moves to the
+  // first shown tab (the same rule demo-mode lands by). Throttled so a slow switch isn't repeated.
+  guardShowcase() {
+    if (this.sample || !showcase()) return;
+    const all = spaces(), p = picks();
+    const active = all.find(s => s.active), tab = active?.tabs?.find(x => x.active);
+    if (active && p.spaces.has(active.id) && tab && !p.hidden.has(tab.id)) return;
+    if (Date.now() - (this.guardedAt ?? 0) < 500) return;
+    this.guardedAt = Date.now();
+    const target = all.find(s => p.spaces.has(s.id) && (s.tabs ?? []).some(x => !p.hidden.has(x.id)));
+    if (!target) return;
+    const shownTabs = target.tabs.filter(x => !p.hidden.has(x.id));
+    const next = shownTabs.find(x => x.active) ?? shownTabs[0];
+    if (target !== active) run("space.select", { id: target.id });
+    run("tab.select", { id: next.id });
+  }
+
   renderSpaces(t) {
+    this.guardShowcase();
     const allAgents = this.allAgents();
     const keys = [...new Set(this.allSpaces().map(s => this.machineKey(s)))].sort((a, b) => (a ? 1 : 0) - (b ? 1 : 0));
     const multi = keys.length > 1;

@@ -11,8 +11,10 @@ export const PICKS = "demo.showcase";
 // kit's panels read tools/demo-data, space-sessions and my-tabs show only the picked spaces and tabs.
 export const FAKE_DATA = ["ops-tasks", "day-view", "day-strip", "glances", "artifacts", "factory", "lock-in",
   "claude-usage", "space-sessions", "my-tabs"];
-// Mods with no fake data, dropped from Showcase.
-export const DROPPED = ["call-sheet"];
+// Mods that show nothing private, kept as they are. Files and Changes show the picked space's own
+// folder, as Present does. Every mod in neither list (the call sheet, Jobs, anything added to the
+// layout later) is dropped, so a new panel can't bring real data into Showcase.
+export const SAFE = ["workspace-chrome", "usage-limits", "pane", "pane-header", "my-files", "my-changes"];
 // Layouts Showcase never copies: the demo tiers themselves, and Meeting (its call sheet is the point).
 const NOT_A_BASE = [PRESENT, SHOWCASE, "Meeting"];
 
@@ -32,7 +34,7 @@ export function showcaseLayout(tree) {
     if (FAKE_DATA.includes(modOf(node))) node.content.props = { ...(node.content.props ?? {}), showcase: true };
     for (const key of ["children", "floating"]) {
       if (!Array.isArray(node[key])) continue;
-      node[key] = node[key].filter((child) => !DROPPED.includes(modOf(child)));
+      node[key] = node[key].filter((child) => !modOf(child) || FAKE_DATA.includes(modOf(child)) || SAFE.includes(modOf(child)));
       node[key].forEach(visit);
     }
     if (node.type === "stack" && node.active && !node.children?.some((c) => c.id === node.active)) node.active = node.children?.[0]?.id;
@@ -42,24 +44,28 @@ export function showcaseLayout(tree) {
   return copy;
 }
 
-// The picks to use on entering Showcase. With nothing picked yet, the space you're in shows, so
-// the first Showcase never lands on a screen of every space.
-export function seedPicks(picks, activeSpace) {
-  const spaces = Array.isArray(picks?.spaces) ? picks.spaces : [];
-  const hidden = Array.isArray(picks?.hidden_tabs) ? picks.hidden_tabs : [];
-  if (spaces.length || !activeSpace) return { spaces, hidden_tabs: hidden };
-  return { spaces: [activeSpace], hidden_tabs: hidden };
+// The picks to use on entering Showcase, without ids of spaces and tabs that are gone. With no
+// open space picked, the space you're in shows, so the first Showcase never shows every space.
+export function seedPicks(picks, allSpaces) {
+  const ids = new Set(allSpaces.map((s) => s.id));
+  const tabIds = new Set(allSpaces.flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
+  const spaces = (Array.isArray(picks?.spaces) ? picks.spaces : []).filter((id) => ids.has(id));
+  const hidden = (Array.isArray(picks?.hidden_tabs) ? picks.hidden_tabs : []).filter((id) => tabIds.has(id));
+  const active = allSpaces.find((s) => s.active)?.id;
+  if (spaces.length || !active) return { spaces, hidden_tabs: hidden };
+  return { spaces: [active], hidden_tabs: hidden };
 }
 
-// Where to land on entering Showcase so the screen never shows a hidden space or tab: the active
-// space and tab if they're shown, else the first shown space's first shown tab. Null: stay.
+// Where the screen must be so it never shows a hidden space or tab: the active tab if it's
+// shown, else the first shown tab of the first picked space that has one. Null: nothing can show.
+// `move` says whether that differs from what shows now.
 export function landing(allSpaces, picks) {
   const shown = new Set(picks.spaces), hidden = new Set(picks.hidden_tabs);
-  const visible = (s) => shown.has(s.id);
+  const visibleTabs = (s) => (shown.has(s.id) ? (s.tabs ?? []).filter((t) => !hidden.has(t.id)) : []);
   const active = allSpaces.find((s) => s.active);
-  const space = active && visible(active) ? active : allSpaces.find(visible);
+  const space = active && visibleTabs(active).length ? active : allSpaces.find((s) => visibleTabs(s).length);
   if (!space) return null;
-  const tabs = (space.tabs ?? []).filter((t) => !hidden.has(t.id));
-  const tab = tabs.find((t) => t.active) ?? tabs[0] ?? null;
-  return { space: space.id, tab: tab?.id ?? null, move: space !== active || !tab?.active };
+  const tabs = visibleTabs(space);
+  const tab = tabs.find((t) => t.active) ?? tabs[0];
+  return { space: space.id, tab: tab.id, move: space !== active || !tab.active };
 }

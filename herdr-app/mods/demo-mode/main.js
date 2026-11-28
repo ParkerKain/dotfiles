@@ -18,6 +18,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, layouts, openOverlay, props, readTextFile, run, setShared, shared, spaces, theme, writeTextFile } from "herdr";
 import { PICKS, PRESENT, SHOWCASE, baseFor, landing, seedPicks, showcaseLayout } from "./showcase.js";
 
+const showcasePath = () => `${appHome()}/layouts/${SHOWCASE}.json`;
+
 // The job engine (herdr-app/jobs/job), linked here by link.py.
 const BEFORE = "demo-mode.before", TIER = "demo-mode.tier";
 const JOB = () => `${home()}/.local/bin/job`;
@@ -40,7 +42,7 @@ async function writeShowcase() {
   const source = await readTextFile(`${dir}/${base}.json`);
   if (!source) throw new Error(`layouts/${base}.json is missing`);
   const text = JSON.stringify(showcaseLayout(JSON.parse(source)), null, 2) + "\n";
-  const path = `${dir}/${SHOWCASE}.json`;
+  const path = showcasePath();
   const old = await readTextFile(path);
   if (old !== text) await writeTextFile(path, text, old);
 }
@@ -71,6 +73,9 @@ export default class DemoMode extends View {
     const before = shared(BEFORE);
     run("layout.switch", { name: layouts().includes(before) && ![PRESENT, SHOWCASE].includes(before) ? before : "Parker" });
     jobs("resume");
+    // Showcase.json is written fresh on every start. Removing it keeps Showcase out of the layout
+    // rotation (Cmd+Shift+L, the layout menu), which would skip the landing check and the job pause.
+    exec("rm", ["-f", showcasePath()]).catch(() => {});
   }
 
   enter(i, cx) {
@@ -80,14 +85,14 @@ export default class DemoMode extends View {
     cx.spawn(async cx => {
       try {
         if (tier.layout === SHOWCASE) {
-          await writeShowcase();
-          const active = spaces().find(s => s.active)?.id ?? null;
-          const picks = seedPicks(shared(PICKS), active);
-          setShared(PICKS, picks);
+          const picks = seedPicks(shared(PICKS), spaces());
           const land = landing(spaces(), picks);
-          if (land?.move) {
+          if (!land) throw new Error("every picked space is empty or hidden. Pick a space and tab with \"Showcase: choose what shows\".");
+          await writeShowcase();
+          setShared(PICKS, picks);
+          if (land.move) {
             run("space.select", { id: land.space });
-            if (land.tab) run("tab.select", { id: land.tab });
+            run("tab.select", { id: land.tab });
           }
         }
         setShared(TIER, tier.key);

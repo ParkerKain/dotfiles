@@ -10,7 +10,7 @@ const eq = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.strin
 
 const lib = {};
 vm.runInNewContext(fs.readFileSync(path.join(root, 'mods/demo-mode/showcase.js'), 'utf8').replace(/^export /gm, '')
-  + '\nObject.assign(out, {PRESENT, SHOWCASE, PICKS, FAKE_DATA, DROPPED, baseFor, showcaseLayout, seedPicks, landing});', {out: lib});
+  + '\nObject.assign(out, {PRESENT, SHOWCASE, PICKS, FAKE_DATA, SAFE, baseFor, showcaseLayout, seedPicks, landing});', {out: lib});
 
 function blocks(node, found = []) {
   if (!node || typeof node !== 'object') return found;
@@ -46,13 +46,25 @@ test('Showcase leaves the source tree alone', () => {
   assert.equal(JSON.stringify(parker), before);
 });
 
-test('mods with no fake data are dropped, and a stack keeps a real active child', () => {
+test('mods in neither list are dropped, and a stack keeps a real active child', () => {
   const tree = {id: 'root', type: 'stack', active: 'sheet', children: [
-    {id: 'sheet', type: 'block', content: {mod: 'call-sheet'}}, {id: 'files', type: 'block', content: {mod: 'my-files'}}]};
+    {id: 'sheet', type: 'block', content: {mod: 'call-sheet'}}, {id: 'new', type: 'block', content: {mod: 'some-new-panel'}},
+    {id: 'files', type: 'block', content: {mod: 'my-files'}}]};
   const out = lib.showcaseLayout(tree);
   eq(out.children.map(c => c.id), ['files']);
   assert.equal(out.active, 'files');
-  assert.ok(!blocks(lib.showcaseLayout(meeting)).some(b => lib.DROPPED.includes(b.content.mod)));
+});
+
+test('every layout in the repo, and the generated Frosted, keeps only listed mods in Showcase', () => {
+  const dir = path.join(root, 'layouts');
+  const trees = fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => [f, JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))]);
+  const frosted = path.join(require('node:os').homedir(), '.config/herdr-app/layouts/Frosted.json');
+  if (fs.existsSync(frosted)) trees.push(['Frosted.json', JSON.parse(fs.readFileSync(frosted, 'utf8'))]);
+  for (const [name, tree] of trees) {
+    const kept = blocks(lib.showcaseLayout(tree)).map(b => b.content.mod);
+    for (const mod of kept) assert.ok(lib.FAKE_DATA.includes(mod) || lib.SAFE.includes(mod), `${name}: ${mod}`);
+    assert.ok(!kept.includes('jobs') && !kept.includes('call-sheet'), name);
+  }
 });
 
 test('the base is the layout showing, except demo tiers and Meeting', () => {
@@ -62,10 +74,13 @@ test('the base is the layout showing, except demo tiers and Meeting', () => {
   for (const name of ['Demo', 'Showcase', 'Meeting', 'Gone', null]) assert.equal(lib.baseFor(name, all), 'Parker', String(name));
 });
 
-test('the first Showcase shows only the space you are in', () => {
-  eq(lib.seedPicks(null, 'sp1'), {spaces: ['sp1'], hidden_tabs: []});
-  eq(lib.seedPicks({spaces: ['a'], hidden_tabs: ['t']}, 'sp1'), {spaces: ['a'], hidden_tabs: ['t']});
-  eq(lib.seedPicks({spaces: 'junk'}, null), {spaces: [], hidden_tabs: []});
+test('the first Showcase shows only the space you are in, and stale picks are dropped', () => {
+  const open = [{id: 'sp1', active: true, tabs: [{id: 't1'}]}, {id: 'a', tabs: [{id: 't'}]}];
+  eq(lib.seedPicks(null, open), {spaces: ['sp1'], hidden_tabs: []});
+  eq(lib.seedPicks({spaces: ['a'], hidden_tabs: ['t']}, open), {spaces: ['a'], hidden_tabs: ['t']});
+  // Every picked space was closed: seed with the active one, not a list of ghosts.
+  eq(lib.seedPicks({spaces: ['gone'], hidden_tabs: ['gone-tab']}, open), {spaces: ['sp1'], hidden_tabs: []});
+  eq(lib.seedPicks({spaces: 'junk'}, []), {spaces: [], hidden_tabs: []});
 });
 
 test('Showcase lands on a shown space and tab', () => {
@@ -76,7 +91,9 @@ test('Showcase lands on a shown space and tab', () => {
   eq(lib.landing(spaces, {spaces: ['demo'], hidden_tabs: []}), {space: 'demo', tab: 'd2', move: true});
   eq(lib.landing(spaces, {spaces: ['demo'], hidden_tabs: ['d2']}), {space: 'demo', tab: 'd1', move: true});
   eq(lib.landing(spaces, {spaces: ['private', 'demo'], hidden_tabs: []}), {space: 'private', tab: 'p1', move: false});
-  eq(lib.landing(spaces, {spaces: ['private'], hidden_tabs: ['p1']}), {space: 'private', tab: null, move: true});
+  // The active space is picked but its only tab is hidden: go to a space with a shown tab.
+  eq(lib.landing(spaces, {spaces: ['private', 'demo'], hidden_tabs: ['p1']}), {space: 'demo', tab: 'd2', move: true});
+  assert.equal(lib.landing(spaces, {spaces: ['private'], hidden_tabs: ['p1']}), null);
   assert.equal(lib.landing(spaces, {spaces: [], hidden_tabs: []}), null);
 });
 
@@ -152,4 +169,19 @@ test('pick mode shows a space, then hides one of its tabs, then hides the space 
   eq(shared()['demo.showcase'].spaces, []);
   mod.togglePicking();
   assert.doesNotThrow(() => mod.renderSpaces({}));
+});
+
+test('in Showcase the sidebar moves off a hidden tab left on screen', () => {
+  const {mod, ran} = sidebar({showcase: true, picks: {spaces: ['demo'], hidden_tabs: ['d2']}});
+  mod.renderSpaces({});
+  eq(ran.filter(([n]) => n === 'space.select' || n === 'tab.select'), [['space.select', {id: 'demo'}], ['tab.select', {id: 'd1'}]]);
+  // Throttled: an immediate second render doesn't repeat the switch.
+  mod.renderSpaces({});
+  assert.equal(ran.filter(([n]) => n === 'tab.select').length, 1);
+});
+
+test('outside Showcase the sidebar never moves the screen', () => {
+  const {mod, ran} = sidebar({showcase: false, picks: {spaces: ['demo'], hidden_tabs: ['d2']}});
+  mod.renderSpaces({});
+  assert.equal(ran.filter(([n]) => n === 'space.select' || n === 'tab.select').length, 0);
 });
