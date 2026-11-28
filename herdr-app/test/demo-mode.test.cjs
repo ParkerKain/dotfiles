@@ -98,13 +98,14 @@ test('Showcase lands on a shown space and tab', () => {
 });
 
 // The sidebar under props.showcase.
-function sidebar({showcase, picks}) {
+function sidebar({showcase, picks, extraTab}) {
   const folder = path.join(root, 'mods/space-sessions');
   let shared = {'demo.showcase': picks};
   const spaces = [
     {id: 'private', name: 'Client work', active: true, tabs: [{id: 'p1', name: 'Acme prep', active: true}]},
     {id: 'demo', name: 'Demo repo', tabs: [{id: 'd1', name: 'Builder'}, {id: 'd2', name: 'Secret tab'}]},
   ];
+  if (extraTab) spaces.find(s => s.id === extraTab.space).tabs.push(extraTab.tab);
   const agents = [
     {address: 'a1', pane: 'x1', space: 'private', tab: 'p1', status: 'working'},
     {address: 'a2', pane: 'x2', space: 'demo', tab: 'd1', status: 'working'},
@@ -192,9 +193,21 @@ test('pick mode does nothing inside Showcase', () => {
   assert.equal(mod.picking, false);
 });
 
-test('the guard stays in the active space when it still has a shown tab', () => {
+test('the guard falls through to another picked space when the active one has no shown tab', () => {
   const {mod, ran} = sidebar({showcase: true, picks: {spaces: ['private', 'demo'], hidden_tabs: ['p1']}});
   mod.renderSpaces({});
-  // private has no shown tab, so it moves to demo; covered by landing for the active-space case.
   eq(ran.filter(([n]) => n === 'tab.select').map(([, a]) => a.id), ['d1']);
+});
+
+test('the guard stays in the active space when it still has a shown tab', () => {
+  const {mod, ran} = sidebar({showcase: true, picks: {spaces: ['private', 'demo'], hidden_tabs: ['p1']},
+    extraTab: {space: 'private', tab: {id: 'p0', name: 'Shown'}}});
+  mod.renderSpaces({});
+  eq(ran.filter(([n]) => n === 'space.select' || n === 'tab.select'), [['tab.select', {id: 'p0'}]]);
+});
+
+test('when no shown tab is left, the guard opens one new tab in a picked space', () => {
+  const {mod, ran} = sidebar({showcase: true, picks: {spaces: ['private'], hidden_tabs: ['p1']}});
+  mod.renderSpaces({}); mod.renderSpaces({});
+  eq(ran.filter(([n]) => n === 'tab.new'), [['tab.new', {space: 'private'}]]);
 });

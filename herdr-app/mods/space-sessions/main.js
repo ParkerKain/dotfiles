@@ -287,7 +287,15 @@ export default class SpaceSessions extends View {
     // demo-mode's landing rule: stay in the active space when it has a shown tab.
     const hasShown = s => p.spaces.has(s.id) && (s.tabs ?? []).some(x => !p.hidden.has(x.id));
     const target = active && hasShown(active) ? active : all.find(hasShown);
-    if (!target) return;
+    if (!target) {
+      // The last shown tab closed and a hidden one took its place: open a new tab, which shows by
+      // default, in a picked space. The throttle above keeps this to one tab.
+      const home = active && p.spaces.has(active.id) ? active : all.find(s => p.spaces.has(s.id));
+      if (!home) return;
+      if (home !== active) run("space.select", { id: home.id });
+      run("tab.new", { space: home.id });
+      return;
+    }
     const shownTabs = target.tabs.filter(x => !p.hidden.has(x.id));
     const next = shownTabs.find(x => x.active) ?? shownTabs[0];
     if (target !== active) run("space.select", { id: target.id });
