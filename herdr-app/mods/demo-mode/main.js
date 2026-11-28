@@ -19,15 +19,12 @@ import { appHome, checking, closeOverlay, exec, home, layouts, openOverlay, prop
 import { PICKS, PRESENT, SHOWCASE, baseFor, landing, seedPicks, showcaseLayout } from "./showcase.js";
 
 // The job engine (herdr-app/jobs/job), linked here by link.py.
+const BEFORE = "demo-mode.before", TIER = "demo-mode.tier";
 const JOB = () => `${home()}/.local/bin/job`;
 const TIERS = [
   { key: "p", name: "Present", layout: PRESENT, about: "No sidebar. Files and Changes only. One space on screen." },
   { key: "s", name: "Showcase", layout: SHOWCASE, about: "Every panel and the sidebar, on fake data." },
 ];
-const store = {
-  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-  set(key, value) { try { localStorage.setItem(key, value); } catch {} },
-};
 
 // Pause or resume jobs, then tell the Jobs panel to reload. A failure must not block the switch.
 function jobs(command) {
@@ -57,7 +54,7 @@ export default class DemoMode extends View {
     this.choosing = Boolean(props()?.choose);
     if (this.choosing) {
       this.handle.focus();
-      const last = store.get("tier");
+      const last = shared(TIER);
       this.sel = Math.max(0, TIERS.findIndex(x => x.key === last));
       return;
     }
@@ -68,8 +65,10 @@ export default class DemoMode extends View {
     else openOverlay({ mod: "demo-mode", kind: "dialog", width: 460, height: 236, props: { choose: true } });
   }
 
+  // The layout before the demo lives in shared state: the chooser and the key's own overlay are
+  // separate instances, and their browser storage isn't shared.
   leave() {
-    const before = store.get("before");
+    const before = shared(BEFORE);
     run("layout.switch", { name: layouts().includes(before) && ![PRESENT, SHOWCASE].includes(before) ? before : "Parker" });
     jobs("resume");
   }
@@ -91,8 +90,8 @@ export default class DemoMode extends View {
             if (land.tab) run("tab.select", { id: land.tab });
           }
         }
-        store.set("tier", tier.key);
-        store.set("before", shared("layout"));
+        setShared(TIER, tier.key);
+        setShared(BEFORE, shared("layout"));
         jobs("pause");
         run("layout.switch", { name: tier.layout });
         closeOverlay(props().overlay);
