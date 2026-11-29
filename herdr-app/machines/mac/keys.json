@@ -42,6 +42,7 @@
     "cmd-shift-t": "my-tabs.panel-ops-tasks",
     "cmd-j": "my-tabs.hints",
     "cmd-g": "space-sessions.hints",
+    "cmd-k": "day-strip.hints",
     "cmd-shift-j": "my-tabs.panel-jobs",
     "cmd-shift-c": "my-tabs.panel-day-view",
     "cmd-shift-a": "my-tabs.panel-artifacts",
@@ -109,7 +110,8 @@
     "cmd-shift-b": "terminal",
     "cmd-shift-u": "terminal",
     "cmd-shift-o": "terminal",
-    "cmd-shift-s": "terminal"
+    "cmd-shift-s": "terminal",
+    "cmd-k": "terminal"
   },
   "layout:Showcase": {
     "cmd-alt-]": "terminal",
