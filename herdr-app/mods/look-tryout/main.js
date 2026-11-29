@@ -14,6 +14,7 @@ import {
   appHome, checking, closeOverlay, exec, fonts, openOverlay, props, readTextFile, run,
   layouts, nextCommand, setShared, settings, shared, theme, themes, writeTextFile,
 } from "herdr";
+import { holdKeyboard } from "./hold-keyboard.js";
 
 const THEMES = [
   ["jade-temple", "Balanced. Green-black ground, ivory text, true jade accent."],
@@ -125,6 +126,7 @@ export default class LookTryout extends View {
     }
     this.handle = cx.focus_handle();
     this.handle.focus();
+    holdKeyboard(cx, () => this.done || this.handle.is_focused(), () => this.handle.focus());
     this.layout = shared("layout");
     this.frosted = this.layout === "Frosted";
     const have = new Set(fonts());

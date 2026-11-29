@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, knownAgents, nextCommand, pickFolder, props, readTextFile, theme, window as appWindow, writeTextFile } from "herdr";
+import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
 
 // Prompt-driven session launcher: candidate repo chips while routing (Tab picks another), a
 // stepped effort bar and a lift on Start. Opened on its own (mod.open, Cmd+Shift+N) it is a
@@ -214,7 +215,10 @@ export default class SessionLauncher extends View {
       cx.notify();
     });
     this.input.on("paste_other", (_e, cx) => this.pasteImage(cx));
+    const field = trackFocus(this.input);
     this.input.focus();
+    holdKeyboard(cx, () => this.closing || this.leaving || this.handle.is_focused() || field.focused,
+      () => (this.picking ? this.handle : this.input).focus());
     if (!checking() && this.text.trim()) this.scheduleRoute(cx);
     if (!checking()) {
       // Usually cached by Herdr. Fetching now keeps Start from waiting on the agent check.

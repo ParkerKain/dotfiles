@@ -35,7 +35,11 @@ function render(name, {platform, keysFile, layout, setup, props = {}, ids = []})
   const tooltips = [];
   const el = () => element(tooltips, ids);
   const theme = new Proxy({}, {get: () => '#000'});
-  const code = readFileSync(join(root, 'mods', name, 'main.js'), 'utf8')
+  const main = readFileSync(join(root, 'mods', name, 'main.js'), 'utf8');
+  // The mod's own modules (import ... from "./x.js") go in first, imports and exports stripped.
+  const local = [...main.matchAll(/^import .* from "\.\/(.+\.js)";$/gm)]
+    .map(m => readFileSync(join(root, 'mods', name, m[1]), 'utf8').replace(/^import .*;\n/gm, '').replace(/^export /gm, '')).join('\n');
+  const code = local + '\n' + main
     .replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
   const context = {View: class {}, div: el, svg: el, image: el, h_flex: el, v_flex: el,
     ScrollHandle: {new: el}, TextareaState: {new: el}, Textarea: {new: el}, InputState: {new: el}, Input: {new: el},
