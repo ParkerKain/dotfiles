@@ -38,10 +38,13 @@ THUMBS = HOME / "mods/wallpaper-thumbs"
 IMAGE_TYPES = {".jpg", ".jpeg", ".png"}
 
 # Translucent overrides on top of the theme. Alpha is the last two hex digits.
+# Herdr paints a terminal's own background as a square, so any terminal_opacity above 0 shows
+# square corners inside the rounded pane frame. The terminal stays clear and the frame, which
+# Herdr does round, carries the tint instead. d6 matches the darkness the 0.5 terminal gave.
 LOOK = {
-    "terminal_opacity": 0.5,
+    "terminal_opacity": 0,
     "sidebar": "#19172480",
-    "pane": "#2321362e",
+    "pane": "#232136d6",
     "colors": {"border": "#e0def426", "chrome": "#1917248c", "surface": "#2321368c", "background": "#2321368c", "muted": "#b5afc9", "dim": "#a29bb7"},
 }
 
@@ -65,7 +68,7 @@ def theme_look(name, explicit=True):
     return {
         "terminal_opacity": LOOK["terminal_opacity"],
         "sidebar": chrome + "80",
-        "pane": bg + "2e",
+        "pane": bg + "d6",
         "tint": bg,
         "colors": {"border": fg + "26", "chrome": chrome + "8c", "surface": bg + "8c", "background": bg + "8c",
                    "muted": muted, "dim": dim},

@@ -100,7 +100,7 @@
               "focus": {
                 "border": {
                   "width": 1,
-                  "color": "#e6eaea59"
+                  "color": "ansi3"
                 }
               }
             },
@@ -125,7 +125,7 @@
                   },
                   "focus": {
                     "width": 1,
-                    "color": "#e6eaea59"
+                    "color": "ansi3"
                   },
                   "veil": 0.3,
                   "radius": 10,
