@@ -13,7 +13,7 @@ brew "eza"                   # better ls (alias: l)
 brew "bat"                   # better cat (Catppuccin themes in .config/bat)
 brew "fzf"
 brew "ripgrep"               # rg — used by fzf and general search
-brew "gum"                   # required by nwt function
+brew "gum"                   # prompts in train (zsh/training.zshrc)
 
 # Editors
 brew "neovim"

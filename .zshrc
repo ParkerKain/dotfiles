@@ -20,7 +20,6 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
 
 # Load zshrc files from config directories.
 for conf in $CONFIG_ROOT/zsh/*; do
-	echo "Sourcing ${conf} ..."
 	source "${conf}"
 done
 unset conf

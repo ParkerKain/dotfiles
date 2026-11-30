@@ -1,7 +1,6 @@
 work_mac.zshrc
 .jira/
 arch.zshrc
-zellij
 lazy-lock.json
 raycast
 gh
@@ -29,4 +28,3 @@ __pycache__/
 herdr-shot.png
 .config/nvim/.crush/
 .config/nvim/CRUSH.md
-.config/kitty/kitty.conf.bak
