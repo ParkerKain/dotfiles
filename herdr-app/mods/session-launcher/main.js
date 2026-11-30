@@ -2,6 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, knownAgents, nextCommand, pickFolder, props, readTextFile, theme, window as appWindow, writeTextFile } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
+import { alpha } from "./color.js";
 
 // Prompt-driven session launcher: candidate repo chips while routing (Tab picks another), a
 // stepped effort bar and a lift on Start. Opened on its own (mod.open, Cmd+Shift+N) it is a
@@ -38,11 +39,6 @@ const MAX_CHIPS_FRAMED = 4;
 const STOP = new Set(["the", "and", "for", "with", "this", "that", "from", "into", "what", "want", "make", "add",
   "fix", "new", "use", "can", "you", "please", "should", "would", "need", "about", "some", "all", "out", "get", "set"]);
 
-// Scales a color's alpha, keeping any alpha it already has (layouts often set #rrggbbaa).
-const alpha = (hex, a) => {
-  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex ?? "");
-  return m ? "#" + m[1] + Math.round(a * (m[2] ? parseInt(m[2], 16) / 255 : 1) * 255).toString(16).padStart(2, "0") : hex;
-};
 const baseName = folder => String(folder ?? "").replace(/\/+$/, "").split("/").pop();
 
 // What changed between two strings: the inserted text and how many characters were removed.

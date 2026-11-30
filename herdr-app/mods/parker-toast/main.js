@@ -14,14 +14,11 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, exec, home, layout, nextCommand, notify, props, run, settings, setShared, theme, window as appWindow } from "herdr";
+import { alpha } from "./color.js";
+import { find } from "./layout.js";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 const BAR_H = 3;
-
-const alpha = (hex, a) => {
-  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex ?? "");
-  return m ? "#" + m[1] + Math.round(a * (m[2] ? parseInt(m[2], 16) / 255 : 1) * 255).toString(16).padStart(2, "0") : hex;
-};
 
 // Source styles. Colors are the Rose Pine names, read from the theme's ANSI slots
 // (rose is cyan, gold yellow, foam blue, iris magenta, love red, pine green) so a
@@ -67,13 +64,6 @@ export function linkOf(p) {
 const linkLabel = (url, source) =>
   /zoom\.us\/|teams\.microsoft\.com\/|meet\.google\.com\//i.test(url) ? "Join call"
     : source === "artifacts" || /claude\.ai\//i.test(url) ? "Open page" : "Open link";
-
-const find = (node, id) => {
-  if (!node || typeof node !== "object") return null;
-  if (node.id === id) return node;
-  for (const child of node.children ?? []) { const hit = find(child, id); if (hit) return hit; }
-  return null;
-};
 
 // Shows a side panel the way my-tabs does (open only, never toggles it closed), with the
 // shared "panel.motion" handshake so panels that honor it slide in.

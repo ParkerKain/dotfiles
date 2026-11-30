@@ -18,7 +18,7 @@ Checks (fail means drift that changes what agents do, warn means cleanup):
   hook-targets   fail  the program every hook in Claude Code and Codex runs exists
   hooks-live     warn  no hook serves only tmux or the old Herdr terminal app while neither runs
   skills         fail  every SKILL.md names its folder, and paths in skills and job prompts exist
-  vendored       fail  every copy of a dotfiles herdr-app/lib helper equals its source
+  vendored       fail  every local copy of a shared Herdr mod helper equals its declared source
   modes          warn  nothing under the prep and voice stores is group or world readable
   feedback       warn  every edited draft has a classified event
   mod-links      fail  herdr-app/link.py --check finds nothing to change
@@ -46,6 +46,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from lib import vendored  # noqa: E402
 import machine  # noqa: E402
 
 FAIL_CHECKS = {"tests", "plugin-fresh", "links", "hook-targets", "skills", "vendored", "mod-links"}
@@ -369,20 +370,21 @@ def check_skills(ctx):
 
 
 def check_vendored(ctx):
-    dotfiles, kit = ctx.repo("dotfiles"), ctx.repo("kit")
-    if not dotfiles:
-        return
-    lib = dotfiles / "herdr-app/lib"
-    folders = [dotfiles / "herdr-app/mods"] + ([kit / "herdr-mods"] if kit else [])
-    copies = 0
-    for src in sorted(lib.glob("*.js")):
-        for folder in folders:
-            for copy in sorted(folder.rglob(src.name)):
-                copies += 1
-                if copy.read_bytes() != src.read_bytes():
-                    ctx.bad("vendored", str(copy).replace(str(ctx.home), "~", 1), f"differs from {src}", f"cp {src} {copy}")
+    repos = {role: root for role in vendored.SOURCES if (root := ctx.repo(role))}
+    sync = repos["dotfiles"] / "herdr-app/lib/sync" if "dotfiles" in repos else None
+    fix = shlex.quote(str(sync)) if sync else ""
+    if fix and "kit" in repos:
+        fix += " --kit-root " + shlex.quote(str(repos["kit"]))
+    checked = 0
+    for path, expected, error in vendored.copies(repos):
+        checked += 1
+        subject = str(path).replace(str(ctx.home), "~", 1)
+        if error:
+            ctx.bad("vendored", subject, error)
+        elif path.read_bytes() != expected:
+            ctx.bad("vendored", subject, "differs from its vendored source", fix)
     if not any(r["check"] == "vendored" for r in ctx.results):
-        ctx.add("vendored", "ok", "herdr-app/lib copies", f"{copies} copies match")
+        ctx.add("vendored", "ok", "Herdr mod helpers", f"{checked} copies match")
 
 
 def check_modes(ctx):

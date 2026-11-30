@@ -24,6 +24,8 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, Popup, InputState, Input } from "gpui-base";
 import { checking, exec, focused, hc, home, layout, nextCommand, panes, props, run, settings, setShared, shared, theme } from "herdr";
 import { lastLine } from "./lib/lastline.js";
+import { alpha } from "./color.js";
+import { unframedPaneBacking } from "./pane-backing.js";
 
 const PANEL_H = 150;
 const DELEGATE = () => `${home()}/.local/bin/herdr-delegate`;
@@ -39,11 +41,6 @@ const COVER_BANDS = 10, COVER_LEAD = 110, COVER_STEP = 50, COVER_FADE = 280, HEA
 // pane's visible rows, since a header doesn't learn its pane's height. The cover runs a couple
 // of rows long so rounding never leaves a strip of terminal showing at the bottom.
 const LINE = 1.2, COVER_EXTRA_ROWS = 2;
-function paneBacking(t, fallback) {
-  const o = Number(layout()?.terminal_opacity);
-  if (!(o >= 0 && o < 1) || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(t.background ?? "")) return fallback;
-  return t.background.slice(0, 7) + Math.round((1 - (1 - o) ** 2) * 255).toString(16).padStart(2, "0");
-}
 // At init: the panes seen before this one when it might be new, else null. A header can mount
 // before panes() lists its pane, so the check against its tab waits for render (splitCheck).
 function unseen(pane) {
@@ -54,10 +51,6 @@ function unseen(pane) {
   return !seen || Date.now() - started < 3000 || ids.includes(pane) ? null : ids;
 }
 
-const alpha = (hex, a) => {
-  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex ?? "");
-  return m ? "#" + m[1] + Math.round(a * (m[2] ? parseInt(m[2], 16) / 255 : 1) * 255).toString(16).padStart(2, "0") : hex;
-};
 // Frosted's theme colors are translucent. The panel sits over terminal text, so it is opaque.
 const solid = (hex) => (/^#[0-9a-f]{6}/i.test(hex ?? "") ? hex.slice(0, 7) : hex);
 
@@ -318,7 +311,7 @@ export default class PaneHeader extends View {
     const font = Number(settings()?.font_size) || 13;
     const lineHeight = Number(settings()?.terminal_line_height) || 1;
     const height = Math.round(rows * font * LINE * lineHeight);
-    const fill = paneBacking(t, solid(t.background));
+    const fill = unframedPaneBacking(t, layout(), solid(t.background));
     return v_flex().id(`pane-cover-${p.pane}`).w(width).h(height)
       .children(Array.from({ length: COVER_BANDS }, (_, i) => div().id(`pane-cover-${p.pane}-${i}`).flex_1().bg(fill)
         .opacity(this.cover === "pre" ? 1 : 0)

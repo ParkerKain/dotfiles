@@ -6,7 +6,10 @@ const vm = require('node:vm');
 
 const home = '/home/parker';
 const kit = `${home}/Documents/internal/repos/parker-agent-kit`;
-const source = readFileSync(join(__dirname, '../mods/session-launcher/main.js'), 'utf8')
+const folder = join(__dirname, '../mods/session-launcher');
+// Keep the keyboard stubs in setup, and load the same color helper the launcher imports.
+const color = readFileSync(join(folder, 'color.js'), 'utf8').replace(/^export /gm, '');
+const source = color + '\n' + readFileSync(join(folder, 'main.js'), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
 const route = {project: kit, folder: kit, project_name: 'parker-agent-kit', reason: 'Agent hooks belong in parker-agent-kit.', space: 'existing', space_id: 'kit'};
 

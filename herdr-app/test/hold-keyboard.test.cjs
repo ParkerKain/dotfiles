@@ -8,12 +8,29 @@ const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'lib/hold-keyboard.js'), 'utf8');
 
 // A mod can't import outside its folder, so each user keeps a copy.
-test('every copy of hold-keyboard.js matches lib/', () => {
+test('vendored mod helpers match the source named in their header', () => {
+  const prefix = '// vendored from dotfiles:herdr-app/lib/';
   const mods = path.join(root, 'mods');
-  const users = fs.readdirSync(mods).filter(m => /from "\.\/hold-keyboard\.js"/.test(
-    fs.existsSync(path.join(mods, m, 'main.js')) ? fs.readFileSync(path.join(mods, m, 'main.js'), 'utf8') : ''));
-  assert.deepEqual(users.sort(), ['look-tryout', 'session-launcher']);
-  for (const m of users) assert.equal(fs.readFileSync(path.join(mods, m, 'hold-keyboard.js'), 'utf8'), source, `mods/${m}/hold-keyboard.js is stale: cp lib/hold-keyboard.js mods/${m}/`);
+  function files(folder) {
+    return fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => {
+      const file = path.join(folder, entry.name);
+      return entry.isDirectory() ? files(file) : file.endsWith('.js') ? [file] : [];
+    });
+  }
+  for (const file of files(mods)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (path.basename(file) === 'main.js' && text.includes('from "./hold-keyboard.js"')) {
+      assert.ok(fs.existsSync(path.join(path.dirname(file), 'hold-keyboard.js')), file);
+    }
+    const first = text.split('\n', 1)[0];
+    if (path.basename(file) === 'hold-keyboard.js') {
+      assert.equal(first, prefix + 'hold-keyboard.js', file);
+    }
+    if (first.startsWith(prefix)) {
+      const original = fs.readFileSync(path.join(root, 'lib', first.slice(prefix.length)), 'utf8');
+      assert.equal(text, first + '\n' + original, `${file} is stale: run lib/sync`);
+    }
+  }
 });
 
 function setup({overlay = 'o1', checking = false} = {}) {

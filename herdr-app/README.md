@@ -39,6 +39,12 @@ On Omarchy, `./install-omarchy.sh herdr` runs the same thing. Run it from `~/dot
 
 Herdr picks up a relinked mod right away, because `link.py` replaces links by rename. After editing a mod's files behind an existing link, re-create its link the same way: `cd ~/.config/herdr-app/mods && ln -s "$(readlink <mod>)" .<mod>.tmp && mv -h .<mod>.tmp <mod>` (`mv -T` on Linux).
 
+Each mod imports helpers from its own folder. Shared sources live in `herdr-app/lib/`, and
+kit-only sources live in the kit's `herdr-mods/_lib/`. The first line of each copy names
+its source. After editing a source, run `herdr-app/lib/sync` from the dotfiles checkout.
+Pass `--kit-root /path/to/kit-worktree` to refresh kit copies in the same run.
+`kit-doctor --only vendored` checks both configured checkouts.
+
 ## Jobs and hooks
 
 `jobs/job` runs scheduled agent jobs and hooks as Herdr sessions, and the Jobs panel (`mods/jobs`) shows them. Each machine reads only the sources in its manifest's `[jobs]`, so work jobs and hooks (parker-agent-kit `jobs/defs/`) stay on the Mac and personal jobs (`machines/omarchy/jobs/`) stay on Omarchy.

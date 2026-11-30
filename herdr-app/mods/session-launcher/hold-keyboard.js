@@ -1,3 +1,4 @@
+// vendored from dotfiles:herdr-app/lib/hold-keyboard.js
 // Herdr hands the keyboard to a pane that opens or closes while a window overlay (openOverlay
 // kind "window") is up, so typing lands in a terminal behind it. Dialogs keep it. holdKeyboard puts it back on the overlay for a moment after
 // the panes or the focused pane change. It only runs while the mod is an overlay, so a copy of the

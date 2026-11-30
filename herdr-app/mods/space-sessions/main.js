@@ -14,21 +14,8 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, props, shared, setShared, checking, setAgentOrder, openOverlay, nextCommand, terminals } from "herdr";
 import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } from "./model.js";
-
-// Jump labels, easiest keys first; past single letters, two-letter labels behind reserved prefixes.
-const KEYS = "asdfghjklqwertyuiopzxcvbnm";
-function labels(n) {
-  let p = 0;
-  while (KEYS.length - p + p * KEYS.length < n && p < KEYS.length) p++;
-  const out = KEYS.slice(0, KEYS.length - p).split("").slice(0, n);
-  for (const prefix of KEYS.slice(KEYS.length - p)) for (const k of KEYS) if (out.length < n) out.push(prefix + k);
-  return out;
-}
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) { const found = find(child, id); if (found) return found; }
-  return null;
-}
+import { find } from "./layout.js";
+import { labels } from "./labels.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";

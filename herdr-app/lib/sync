@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Refresh the local copies of Herdr mod helpers from their declared sources."""
+import argparse
+from pathlib import Path
+
+from vendored import copies
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kit-root", type=Path, help="kit checkout whose copies and sources to include")
+    args = parser.parse_args()
+    repos = {"dotfiles": Path(__file__).resolve().parents[2]}
+    if args.kit_root is not None:
+        repos["kit"] = args.kit_root.expanduser().resolve()
+        if not (repos["kit"] / "herdr-mods").is_dir():
+            parser.error("--kit-root must contain herdr-mods/")
+    entries = list(copies(repos))
+    for path, _, error in entries:
+        if error or path.is_symlink():
+            parser.error(f"{path}: {error or 'vendored copy is a symlink'}")
+    for path, expected, _ in entries:
+        if path.read_bytes() != expected:
+            path.write_bytes(expected)
+            print(path)
+
+
+if __name__ == "__main__":
+    main()

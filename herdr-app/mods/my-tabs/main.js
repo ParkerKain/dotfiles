@@ -8,15 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { appHome, checking, exec, spaces, panes, focused, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, props, keys } from "herdr";
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
+import { find } from "./layout.js";
 
 // Panel buttons, in tab-bar order. A machine shows only the panels its layout has
 // (link.py drops the ones whose mod isn't installed there, like Tasks on Omarchy).

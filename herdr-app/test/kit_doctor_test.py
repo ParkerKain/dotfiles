@@ -235,13 +235,34 @@ class SkillsCheck(Base):
 
 class VendoredCheck(Base):
     def test_copies_must_match_lib(self):
-        dot = self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n", "herdr-app/mods/a/hold-keyboard.js": "v2\n"})
-        kit = self.repo("kit", {"herdr-mods/b/hold-keyboard.js": "v2\n"})
-        self.assertEqual(self.statuses(self.run_check("vendored"), "vendored"), [("ok", "herdr-app/lib copies")])
-        write(kit / "herdr-mods/b/hold-keyboard.js", "v1\n")
+        shared = "// vendored from dotfiles:herdr-app/lib/hold-keyboard.js\n"
+        dot = self.repo("dotfiles", {
+            "herdr-app/lib/hold-keyboard.js": "v2\n",
+            "herdr-app/mods/a/hold-keyboard.js": shared + "v2\n",
+        })
+        kit = self.repo("kit", {
+            "herdr-mods/b/hold-keyboard.js": shared + "v2\n",
+            "herdr-mods/_lib/motion.js": "moves\n",
+            "herdr-mods/c/lib/panel-motion.js": "// vendored from kit:herdr-mods/_lib/motion.js\nmoves\n",
+        })
+        ctx = self.run_check("vendored")
+        self.assertEqual(self.statuses(ctx, "vendored"), [("ok", "Herdr mod helpers")])
+        self.assertEqual(ctx.results[0]["detail"], "3 copies match")
+        write(kit / "herdr-mods/b/hold-keyboard.js", shared + "v1\n")
         ctx = self.run_check("vendored")
         self.assertEqual([r["status"] for r in ctx.results], ["fail"])
-        self.assertEqual(ctx.results[0]["fix"], f"cp {dot / 'herdr-app/lib/hold-keyboard.js'} {kit / 'herdr-mods/b/hold-keyboard.js'}")
+        self.assertEqual(ctx.results[0]["fix"], f"{dot / 'herdr-app/lib/sync'} --kit-root {kit}")
+
+    def test_missing_header_and_missing_source_fail(self):
+        self.repo("dotfiles", {
+            "herdr-app/lib/color.js": "alpha\n",
+            "herdr-app/mods/a/color.js": "alpha\n",
+            "herdr-app/mods/b/vendor.js": "// vendored from dotfiles:herdr-app/lib/deleted.js\n",
+        })
+        ctx = self.run_check("vendored")
+        self.assertEqual([r["status"] for r in ctx.results], ["fail", "fail"])
+        self.assertIn("missing vendored source header", ctx.results[0]["detail"])
+        self.assertIn("vendored source missing", ctx.results[1]["detail"])
 
 
 class StoreChecks(Base):
@@ -517,7 +538,7 @@ class Main(Base):
         return {"name": "mac", "doctor": {"repos": {k: str(v) for k, v in self.repos.items()}, "checks": checks}}
 
     def test_text_output_and_exit_code(self):
-        self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n", "herdr-app/mods/a/hold-keyboard.js": "v1\n"})
+        self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n", "herdr-app/mods/a/hold-keyboard.js": "// vendored from dotfiles:herdr-app/lib/hold-keyboard.js\nv1\n"})
         write(self.home / ".local/share/parker-voice/edits.jsonl", "")
         out = io.StringIO()
         with mock.patch.object(self.kd.machine, "manifest", lambda _name=None: self.manifest(["vendored", "feedback"])), \
@@ -526,7 +547,7 @@ class Main(Base):
         lines = out.getvalue().splitlines()
         self.assertEqual(code, 1)
         self.assertTrue(lines[0].startswith("FAIL  vendored  "))
-        self.assertIn(" -> cp ", lines[0])
+        self.assertIn("herdr-app/lib/sync", lines[0])
         self.assertEqual(lines[-1], "1 ok, 0 warn, 1 fail")
 
     def test_json_output_and_only(self):

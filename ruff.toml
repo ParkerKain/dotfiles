@@ -2,7 +2,7 @@
 # which is macOS's 3.9 under the Herdr app's PATH, so the target stays py39.
 target-version = "py39"
 # Python scripts with no .py extension, which ruff skips by default.
-extend-include = ["herdr-app/jobs/job", "herdr-app/kit-doctor"]
+extend-include = ["herdr-app/jobs/job", "herdr-app/kit-doctor", "herdr-app/lib/sync"]
 
 [lint]
 select = ["F", "E9", "B", "PLE"]

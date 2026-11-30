@@ -1,3 +1,4 @@
+const {loadMod} = require('./_load.cjs');
 // Showcase demo tier: the generated layout, the sidebar's picks, and where Showcase lands.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -98,7 +99,6 @@ test('Showcase lands on a shown space and tab', () => {
 
 // The sidebar under props.showcase.
 function sidebar({showcase, picks, extraTab}) {
-  const folder = path.join(root, 'mods/space-sessions');
   let shared = {'demo.showcase': picks};
   const spaces = [
     {id: 'private', name: 'Client work', active: true, tabs: [{id: 'p1', name: 'Acme prep', active: true}]},
@@ -120,9 +120,7 @@ function sidebar({showcase, picks, extraTab}) {
     exec: async (cmd) => { execs.push(cmd); return {code: 1, stdout: ''}; }, home: () => '/h',
     hc: async () => ({stdout: '{}'}), nextCommand: () => new Promise(() => {}), openOverlay() {},
     localStorage: {getItem: () => null, setItem() {}}};
-  const model = fs.readFileSync(path.join(folder, 'model.js'), 'utf8').replace(/^export /gm, '');
-  const source = fs.readFileSync(path.join(folder, 'main.js'), 'utf8').replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
-  vm.runInNewContext(model + '\n' + source, context);
+  loadMod(root, 'space-sessions', context);
   const mod = new context.Mod();
   const cx = {focus_handle: () => ({focus() {}, is_focused: () => true}), spawn(fn) { fn(cx); }, notify() {}, timer: {every() {}}};
   mod.init({}, cx);

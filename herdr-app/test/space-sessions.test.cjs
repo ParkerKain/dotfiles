@@ -3,7 +3,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const folder=path.join(__dirname,'../mods/space-sessions');
+const root=path.join(__dirname,'..');
+const {loadMod}=require('./_load.cjs');
+const folder=path.join(root,'mods/space-sessions');
 function setup(saved=null){
  const storage=new Map(saved===null?[]:[['collapsed-spaces',saved]]);
  const ids=[];
@@ -17,9 +19,7 @@ function setup(saved=null){
  const context={View:class{},div:el,h_flex:el,v_flex:el,svg:el,image:el,
   checking:()=>true,focused:()=>({pane:'start'}),layout:()=>({id:'root',children:[]}),panes:()=>[],run:(n,a)=>ran.push([n,a]),props:()=>({experiment:'space-summaries'}),
   localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}};
- const model=fs.readFileSync(path.join(folder,'model.js'),'utf8').replace(/^export /gm,'');
- const source=fs.readFileSync(path.join(folder,'main.js'),'utf8').replace(/^import .*;\n/gm,'').replace('export default class ','globalThis.Mod = class ');
- vm.runInNewContext(model+'\n'+source,context);
+  loadMod(root, 'space-sessions', context);
  const mod=new context.Mod();mod.init({},cx);
  return {mod,cx,ids,storage,ran};
 }
