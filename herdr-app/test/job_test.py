@@ -33,6 +33,7 @@ class JobTest(unittest.TestCase):
         (bin_ / "hc").chmod(0o755)
         self.env = {**os.environ, "JOB_DEFS": str(self.defs), "JOB_STATE_DIR": str(self.tmp / "state"),
                     "JOB_SCHEDULER": "none", "JOB_LAUNCHD_DIR": str(self.tmp / "launchd"),
+                    "JOB_POLL_SECONDS": "0.01",
                     "JOB_SYSTEMD_DIR": str(self.tmp / "systemd"),
                     "JOB_PATH": f"{bin_}:{Path(sys.executable).parent}:/usr/bin:/bin",
                     "WAYLAND_DISPLAY": ""}

@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MOD } from "./_util.js";
+import { MOD, tempDir } from "./_util.js";
 import { parseTokens, summarize, dayKey, priceOf, modelLabel, money, exact, shortDate } from "../lib/tokens.js";
 
 const TODAY = new Date(2026, 10, 17, 15, 0);
@@ -101,7 +100,7 @@ test("parseTokens: bad input is null", () => {
 
 // The helper over a fake home: duplicates counted once, Codex totals turned into deltas.
 test("tokens.py: dedupes Claude responses and diffs Codex running totals", () => {
-  const home = mkdtempSync(join(tmpdir(), "ul-tokens-"));
+  const home = tempDir("ul-tokens-");
   const now = new Date().toISOString();
   const proj = join(home, ".claude", "projects", "p");
   mkdirSync(join(proj, "s", "subagents"), { recursive: true });

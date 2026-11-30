@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, copyFileSync, writeFileSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { MOD, HERE } from "./_util.js";
+import { MOD, HERE, tempDir } from "./_util.js";
 
 const FAKE = join(HERE, "fake-cli", "claude");
 
@@ -35,22 +34,22 @@ test("claude helper: skips banner and system events, prints the control_response
   assert.equal(alive("fake-cli/claude"), false, "fake CLI left running");
 });
 
-test("claude helper: CLI that never answers → exit 1 within 20 s and no leftover process", { timeout: 30000 }, () => {
-  const r = run("claude-usage.sh", { HERDR_USAGE_CLAUDE_BIN: FAKE, HANG: "1" });
+test("claude helper: CLI that never answers → exit 1 after its tries and no leftover process", { timeout: 30000 }, () => {
+  const r = run("claude-usage.sh", { HERDR_USAGE_CLAUDE_BIN: FAKE, HANG: "1", HERDR_USAGE_CLAUDE_TRIES: "5" });
   assert.equal(r.status, 1);
   assert.equal(r.stdout, "");
-  assert.ok(r.ms < 20000, `took ${r.ms} ms`);
+  assert.ok(r.ms < 2000, `took ${r.ms} ms`);
   assert.equal(alive("sleep 60"), false, "hung CLI left running");
 });
 
 test("codex helper: bogus bin and no sessions dir → exit 127", () => {
-  const r = run("codex-limits.sh", { HERDR_USAGE_CODEX_BIN: "/nonexistent/codex", CODEX_HOME: mkdtempSync(join(tmpdir(), "codex-home-")) });
+  const r = run("codex-limits.sh", { HERDR_USAGE_CODEX_BIN: "/nonexistent/codex", CODEX_HOME: tempDir("codex-home-") });
   assert.equal(r.status, 127);
   assert.equal(r.stdout, "");
 });
 
 test("codex helper: codex missing but session logs exist → exit 127 (not a stale 'ok')", () => {
-  const home = mkdtempSync(join(tmpdir(), "codex-home-"));
+  const home = tempDir("codex-home-");
   mkdirSync(join(home, "sessions", "2026", "11", "04"), { recursive: true });
   const snap = JSON.parse(readFileSync(join(HERE, "fixtures", "codex-session-snapshot.json"), "utf8")).snapshot;
   writeFileSync(join(home, "sessions", "2026", "11", "04", "rollout.jsonl"), JSON.stringify(snap) + "\n");
@@ -66,7 +65,7 @@ function session(args, env) {
 }
 
 function claudeHome(fixture) {
-  const dir = mkdtempSync(join(tmpdir(), "ul-claude-"));
+  const dir = tempDir("ul-claude-");
   mkdirSync(join(dir, "sessions"));
   mkdirSync(join(dir, "projects", "-some-project"), { recursive: true });
   writeFileSync(join(dir, "sessions", "123.json"), JSON.stringify({ pid: 123, sessionId: "abc-1", cwd: "/x" }));
@@ -106,7 +105,7 @@ test("session helper: a pid that isn't a number is refused", () => {
 });
 
 function fakeTools(rollout) {
-  const dir = mkdtempSync(join(tmpdir(), "ul-bin-"));
+  const dir = tempDir("ul-bin-");
   const tool = (name, body) => {
     writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   };
@@ -117,7 +116,7 @@ function fakeTools(rollout) {
 }
 
 test("session helper, codex: the file its app-server holds open, last usage and window", () => {
-  const home = mkdtempSync(join(tmpdir(), "ul-codex-"));
+  const home = tempDir("ul-codex-");
   const day = join(home, "sessions", "2026", "11", "04");
   mkdirSync(day, { recursive: true });
   const rollout = join(day, "rollout-2026-11-04T12-55-35-abc.jsonl");
@@ -133,7 +132,7 @@ test("session helper, codex: no open session file → exit 1, never a guess", ()
 });
 
 test("session helper, codex: with two files open, the one being written", () => {
-  const day = join(mkdtempSync(join(tmpdir(), "ul-codex-")), "sessions", "2026", "11", "04");
+  const day = join(tempDir("ul-codex-"), "sessions", "2026", "11", "04");
   mkdirSync(day, { recursive: true });
   const old = join(day, "rollout-a.jsonl");
   const live = join(day, "rollout-b.jsonl");

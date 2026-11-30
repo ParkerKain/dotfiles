@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { after } from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,4 +18,13 @@ export function claudeReply(rateLimits, extra = {}) {
     type: "control_response",
     response: { subtype: "success", request_id: "t", response: { subscription_type: "max", rate_limits: rateLimits, ...extra } },
   });
+}
+
+// A temp folder that is removed when the test file finishes.
+const made = [];
+after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+export function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
 }

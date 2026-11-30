@@ -63,6 +63,8 @@ RUNS = STATE / "runs.jsonl"
 PAUSED = STATE / "paused"
 LAUNCHD = Path(os.environ.get("JOB_LAUNCHD_DIR", HOME / "Library/LaunchAgents"))
 SYSTEMD = Path(os.environ.get("JOB_SYSTEMD_DIR", HOME / ".config/systemd/user"))
+# One second between polls of Herdr. Tests shorten it so waits don't sleep for real.
+POLL = float(os.environ.get("JOB_POLL_SECONDS", "1"))
 # Tests and dry runs set this to "none" so nothing is loaded into the real scheduler.
 SCHEDULER = os.environ.get("JOB_SCHEDULER") or ("systemd" if LINUX else "launchd")
 
@@ -290,7 +292,7 @@ def name_tab(addr, name):
                     subprocess.run(["herdr-app", "do", "tab.rename", "--id", tab["id"], "--name", name],
                                    capture_output=True, text=True, env=clean_env())
                     return
-        time.sleep(1)
+        time.sleep(POLL)
 
 
 # ---- pause ----------------------------------------------------------------
@@ -376,14 +378,15 @@ def start_visible(job, prompt):
 
 
 def wait_for_start(addr, timeout=45):
-    """Wait for the launch prompt to start a turn, even if Herdr reports startup idle."""
-    deadline = time.monotonic() + timeout
+    """Wait for the launch prompt to start a turn, even if Herdr reports startup idle.
+    timeout counts poll intervals, which are seconds unless a test shortens them."""
+    deadline = time.monotonic() + timeout * POLL
     while True:
         info = hc("get", addr, check=False)
         status = (info.get("status") or {}).get("state")
         if (status and (status != "idle" or info.get("turn", 0))) or time.monotonic() >= deadline:
             return info, status
-        time.sleep(1)
+        time.sleep(POLL)
 
 
 def run(args):
@@ -484,10 +487,10 @@ def close_if_ok(addr, outcome):
     for _ in range(180):  # the end-of-session hook may save and push first
         if hc("get", addr, check=False).get("state") != "live":
             break
-        time.sleep(1)
+        time.sleep(POLL)
     else:
         hc("kill", addr, check=False)
-        time.sleep(2)
+        time.sleep(2 * POLL)
     hc("rm", addr, check=False)
     return True, line
 

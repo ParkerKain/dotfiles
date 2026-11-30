@@ -8,7 +8,8 @@
 # Approach credit: jmalicki/herdr-mod-ai-usage (MIT).
 #
 # Exit: 0 = printed the reply, 127 = claude CLI not found, 1 = no reply in 15 s.
-# Override the binary with HERDR_USAGE_CLAUDE_BIN.
+# Override the binary with HERDR_USAGE_CLAUDE_BIN, and the number of 0.2 s
+# checks (default 75) with HERDR_USAGE_CLAUDE_TRIES, which tests shorten.
 
 CLAUDE=$(command -v "${HERDR_USAGE_CLAUDE_BIN:-claude}" 2>/dev/null) || exit 127
 
@@ -26,7 +27,8 @@ printf '%s\n' '{"type":"control_request","request_id":"herdr-usage-limits","requ
 pid=$!
 
 i=0
-while [ "$i" -lt 75 ]; do
+tries=${HERDR_USAGE_CLAUDE_TRIES:-75}
+while [ "$i" -lt "$tries" ]; do
   if grep -q '"control_response"' "$out" 2>/dev/null; then break; fi
   kill -0 "$pid" 2>/dev/null || break
   sleep 0.2
