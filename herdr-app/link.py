@@ -123,15 +123,19 @@ class Linker:
 
     def layouts(self):
         drop = dropped_mods(self.m)
+        folder = self.home / "layouts"
         for name in self.m["herdr"].get("layouts", []):
             source = HERE / "layouts" / f"{name}.json"
             layout = json.loads(source.read_text())
             trimmed = drop_panels(layout, drop)
-            dest = self.home / "layouts" / f"{name}.json"
+            dest = folder / f"{name}.json"
             if trimmed == layout:
                 self.link(source, dest)
             else:
                 self.write(dest, json.dumps(trimmed, indent=2) + "\n")
+        for dest in sorted(folder.glob("*.json")):
+            if dest.is_symlink() and not dest.exists() and points_into(dest, HERE / "layouts"):
+                self.unlink(dest, "layout removed from dotfiles")
 
     def themes(self):
         for theme in sorted((HERE / "themes").glob("*.json")):

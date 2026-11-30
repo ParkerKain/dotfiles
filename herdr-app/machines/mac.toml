@@ -18,7 +18,7 @@ mods = [
 # layouts keep their panels on this machine.
 external_mods = ["artifacts", "call-sheet", "claude-usage", "day-strip", "day-view", "draft-review", "factory", "glances", "lock-in", "ops-tasks", "report-review"]
 # Layouts from herdr-app/layouts/ that this machine links.
-layouts = ["Parker", "Meeting", "Demo"]
+layouts = ["Parker", "Demo"]
 # Display size the frosted wallpaper is rendered at (frost.py).
 screen = [3024, 1964]  # built-in display, px
 

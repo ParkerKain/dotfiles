@@ -350,7 +350,7 @@ export default class LookTryout extends View {
       settings: this.settingsPath, base: this.basePath, theme: c.theme,
       fonts: { font: c.font, ui_font: c.ui_font },
       // Visiting each layout to set its theme flashes the window, so only do it when the theme changed.
-      layouts: c.theme === this.original.theme ? [] : ["Parker", "Frosted", "Meeting", "Demo"].filter(l => layouts().includes(l)),
+      layouts: c.theme === this.original.theme ? [] : ["Parker", "Frosted", "Demo"].filter(l => layouts().includes(l)),
       frost: this.frost && wallpaper && layouts().includes("Frosted")
         ? [this.frost, wallpaper, "--blur", String(this.blur), "--theme", c.theme] : null,
     };

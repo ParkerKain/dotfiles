@@ -19,7 +19,6 @@ function blocks(node, found = []) {
   return found;
 }
 const parker = JSON.parse(fs.readFileSync(path.join(root, 'layouts/Parker.json'), 'utf8'));
-const meeting = JSON.parse(fs.readFileSync(path.join(root, 'layouts/Meeting.json'), 'utf8'));
 
 test('Showcase copies the layout with every work-data mod on fake data', () => {
   const out = lib.showcaseLayout(parker);

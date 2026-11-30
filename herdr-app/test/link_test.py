@@ -21,7 +21,7 @@ BASE_THEME = json.loads((ROOT / "settings.base.json").read_text())["theme"]
 
 WORK_PANELS = {"ops-tasks", "day-view", "artifacts", "call-sheet", "factory", "claude-usage"}
 # Kit mods outside the side panel: the day strip band, the glances status block, the
-# floating Lock-in and Meeting mode.
+# and floating Lock-in.
 KIT_MODS = WORK_PANELS | {"day-strip", "glances", "lock-in"}
 
 
@@ -124,6 +124,17 @@ class LinkTest(unittest.TestCase):
         self.assertTrue((self.herdr / "layouts/Demo.json").is_symlink())
         self.assertTrue({"music", "demo-mode", "jobs"} <= {p.name for p in (self.herdr / "mods").iterdir()})
         self.assertEqual(json.loads((self.herdr / "settings.json").read_text())["font_size"], 13.0)
+
+    def test_removed_dotfiles_layout_is_unlinked_and_other_links_are_kept(self):
+        folder = self.herdr / "layouts"
+        folder.mkdir()
+        retired = folder / "Meeting.json"
+        retired.symlink_to(ROOT / "layouts/Meeting.json")
+        custom = folder / "Custom.json"
+        custom.symlink_to(self.tmp / "Custom.json")
+        self.ok("mac")
+        self.assertFalse(retired.is_symlink())
+        self.assertTrue(custom.is_symlink())
 
     def test_a_dotfiles_mod_the_machine_no_longer_lists_is_unlinked_and_others_are_kept(self):
         (self.herdr / "mods/music").symlink_to(ROOT / "mods/music")

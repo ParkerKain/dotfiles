@@ -36,12 +36,10 @@ function header({pane = {}, layoutName = 'Parker', checking = false, setup} = {}
   return {ids, tips};
 }
 
-for (const layoutName of ['Parker', 'Meeting']) {
-  for (const status of ['idle', 'working', 'blocked', 'done']) {
-    test(`pane header renders a ${status} pane in ${layoutName}`, () => {
-      assert.ok(header({layoutName, pane: {status}}).ids.includes('pane-head-p1'));
-    });
-  }
+for (const status of ['idle', 'working', 'blocked', 'done']) {
+  test(`pane header renders a ${status} pane in Parker`, () => {
+    assert.ok(header({pane: {status}}).ids.includes('pane-head-p1'));
+  });
 }
 
 test('pane header renders its hover buttons, a zoomed pane and a shell with no name', () => {
