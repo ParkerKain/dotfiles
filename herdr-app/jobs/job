@@ -1165,8 +1165,15 @@ def missed(days=7, now=None):
             info = hc("get", r["session"], check=False)
             if info.get("state") == "live" and (info.get("status") or {}).get("state") in ("working", "blocked"):
                 continue  # still going
-            found.append({"job": name, "kind": "no-completion", "session": r["session"], "started": r["ts"],
-                          "detail": f"{r['session']} has no completion line"})
+            item = {"job": name, "kind": "no-completion", "session": r["session"], "started": r["ts"],
+                    "detail": f"{r['session']} has no completion line"}
+            # The runner removes the outcome file when a run starts, so one written since belongs to
+            # the latest run: the agent finished and only the runner's record is missing.
+            latest = max((x["ts"] for x in mine if is_start(x)), default=None)
+            written = outcome_after(name, r["ts"]) if r["ts"] == latest else None
+            if written:
+                item |= {"outcome": written, "detail": item["detail"] + f"; its agent wrote \"{written}\" to {name}.outcome"}
+            found.append(item)
     return {"ok": True, "days": days, "from": start, "to": now, "clock": stale_clock(), "offset": offset,
             "jobs": checked, "items": sorted(found, key=lambda i: (i.get("slot") or i.get("started") or 0, i["job"]))}
 
@@ -1194,6 +1201,17 @@ def skipped_during(since):
     except OSError:
         pass
     return jobs, hooks
+
+
+def outcome_after(name, ts):
+    """The first line of the job's .outcome file when it was written after ts, else None."""
+    path = outcome_file(name)
+    try:
+        if path.stat().st_mtime < ts:
+            return None
+        return (path.read_text().strip().splitlines() or [None])[0]
+    except OSError:
+        return None
 
 
 def print_missed(report):

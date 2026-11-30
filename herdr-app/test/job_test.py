@@ -576,10 +576,22 @@ esac
         got = {(i["kind"], i.get("slot") or i.get("started")) for i in report["items"]}
         self.assertEqual(got, {("missed", missed), ("late", late), ("skipped", skipped), ("no-completion", lost + 60)})
         by = {i["kind"]: i for i in report["items"]}
+        self.assertNotIn("outcome", by["no-completion"])
         self.assertEqual((by["skipped"]["reason"], by["skipped"]["by"]), ("paused", "demo"))
         self.assertIn("started 40 min late", by["late"]["detail"])
         text = self.job("missed").stdout
         self.assertIn("2 jobs over 7 days: 1 missed, 1 late, 1 skipped, 1 without a completion line", text)
+
+    def test_a_lost_completion_line_names_the_outcome_its_agent_wrote(self):
+        self.installed_daily("prep", ["03:00"], extra="close_when_done = true\n")
+        now = int(time.time())
+        self.write_runs([{"job": "prep", "session": "prep-old", "address": "t1", "ts": now - 5 * 3600, "expect": "close"},
+                         {"job": "prep", "session": "prep-new", "address": "t2", "ts": now - 2 * 3600, "expect": "close"}])
+        (self.tmp / "state/prep.outcome").write_text("ok: drafted two preps\n")
+        items = {i["session"]: i for i in json.loads(self.job("missed", "--json").stdout)["items"] if i["kind"] == "no-completion"}
+        self.assertNotIn("outcome", items["prep-old"])  # the file belongs to the latest run only
+        self.assertEqual(items["prep-new"]["outcome"], "ok: drafted two preps")
+        self.assertIn('its agent wrote "ok: drafted two preps"', items["prep-new"]["detail"])
 
     def test_missed_skips_slots_before_the_schedule_was_written_and_runs_still_going(self):
         self.installed_daily("brief", ["03:00", "15:00"], extra="close_when_done = true\n")

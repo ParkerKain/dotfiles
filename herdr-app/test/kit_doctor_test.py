@@ -391,7 +391,15 @@ class JobChecks(Base):
         self.assertEqual(skipped["fix"], "job run client-brief --force, if that run still matters")
         self.assertIn("started 34 min late", late["detail"])
         self.assertIn("session-prep-1127-1730", lost["detail"])
+        self.assertEqual(lost["fix"], "hc ls --all shows session-prep-1127-1730 if Herdr still has it")
         self.assertEqual((clock["fix"], clock["detail"][:36]), ("restart the Mac", "scheduled jobs fire 60 min late (med"))
+
+    def test_a_lost_completion_line_whose_agent_wrote_an_outcome_needs_nothing_run(self):
+        self.engine(self.report([{"job": "session-prep", "kind": "no-completion", "session": "s1", "started": 1,
+                                  "outcome": "ok: two drafts", "detail": "s1 has no completion line"}]))
+        r, = self.run_check("jobs-outcomes").results
+        self.assertIn('its agent wrote "ok: two drafts" to the outcome file', r["detail"])
+        self.assertEqual(r["fix"], "nothing to run: the runner stopped before recording it")
 
     def test_an_engine_that_cannot_answer_warns_once_per_check(self):
         dot = self.repo("dotfiles")

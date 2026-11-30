@@ -594,8 +594,10 @@ def check_jobs_outcomes(ctx):
         return
     lost = [i for i in report["items"] if i["kind"] == "no-completion"]
     for i in lost:
-        ctx.bad("jobs-outcomes", i["job"], f"{i['session']} (started {stamp(i['started'])}) has no completion line in runs.jsonl",
-                f"hc get {i['session']} shows how it ended")
+        written = f"; its agent wrote \"{i['outcome']}\" to the outcome file" if i.get("outcome") else ""
+        ctx.bad("jobs-outcomes", i["job"], f"{i['session']} (started {stamp(i['started'])}) has no completion line in runs.jsonl{written}",
+                "nothing to run: the runner stopped before recording it" if written
+                else f"hc ls --all shows {i['session']} if Herdr still has it")
     if not lost:
         ctx.add("jobs-outcomes", "ok", "job runs", "every run that owes a completion line has one")
 
