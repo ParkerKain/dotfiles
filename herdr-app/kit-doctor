@@ -51,7 +51,7 @@ import machine  # noqa: E402
 FAIL_CHECKS = {"tests", "plugin-fresh", "links", "hook-targets", "skills", "vendored", "mod-links"}
 ALL_CHECKS = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
               "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs",
-              "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks"]
+              "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks", "maintenance-note"]
 # Each repo's test entry point, relative to the repo.
 TESTS = {"kit": "scripts/test", "dotfiles": "herdr-app/test/run"}
 # role: (plugin, marketplace, folder in the repo)
@@ -66,6 +66,9 @@ STALE_DAYS = 14
 JOB_STATE = ".local/state/parker-jobs"
 STALE_PANE_DAYS = 3
 HOOK_DAYS = 7
+# The Friday maintenance review's notes, relative to home (the vault exists on the Mac only).
+MAINTENANCE_NOTES = "Documents/internal/repos/devclarity-vault/personal/30-research"
+MAINTENANCE_DAYS = 8
 HOOK_FAIL_RATE = 0.10  # a hook whose checks fail more often than this warns
 
 
@@ -720,6 +723,19 @@ def check_hooks(ctx):
             ctx.add("hooks", "ok", hook, detail)
 
 
+def check_maintenance_note(ctx):
+    report = jobs_report_or_warn(ctx, "maintenance-note")
+    if not report or "weekly-maintenance-review" not in report["jobs"]:
+        return
+    notes = sorted(p.name[:10] for p in (ctx.home / MAINTENANCE_NOTES).glob("????-??-??-weekly-maintenance.md"))
+    cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - MAINTENANCE_DAYS * 86400))
+    if notes and notes[-1] < cutoff:
+        ctx.bad("maintenance-note", "weekly-maintenance-review", f"the newest note is from {notes[-1]}, "
+                f"more than {MAINTENANCE_DAYS} days ago", "job missed --days 14 shows whether Friday's run started")
+    else:
+        ctx.add("maintenance-note", "ok", "weekly-maintenance-review", f"newest note {notes[-1]}" if notes else "no note yet")
+
+
 def hours(seconds):
     seconds = int(seconds)
     return f"{seconds // 60} min" if seconds < 7200 else f"{seconds // 3600} h"
@@ -732,6 +748,7 @@ CHECKS = {
     "mod-links": check_mod_links, "worktrees": check_worktrees, "checkouts": check_checkouts,
     "tracking-refs": check_tracking_refs, "jobs-missed": check_jobs_missed, "jobs-outcomes": check_jobs_outcomes,
     "jobs-clock": check_jobs_clock, "jobs-stale-panes": check_jobs_stale_panes, "hooks": check_hooks,
+    "maintenance-note": check_maintenance_note,
 }
 
 

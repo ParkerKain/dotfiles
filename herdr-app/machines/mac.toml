@@ -43,4 +43,4 @@ rules = [
 repos = { kit = "~/Documents/internal/repos/parker-agent-kit", dotfiles = "~/dotfiles", core = "~/Documents/personal/repos/parker-plugins" }
 checks = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
           "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs",
-          "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks"]
+          "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks", "maintenance-note"]

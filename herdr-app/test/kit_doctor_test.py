@@ -356,7 +356,7 @@ class GitChecks(Base):
 class JobChecks(Base):
     def engine(self, report, code=0):
         """A dotfiles repo whose job engine answers `missed --json --days 7` with this report."""
-        dot = self.repo("dotfiles")
+        dot = self.repos.get("dotfiles") or self.repo("dotfiles")
         write(dot / "herdr-app/jobs/job", "import json, sys\n"
               "assert sys.argv[1:] == ['missed', '--json', '--days', '7'], sys.argv\n"
               f"print(json.dumps({report!r}))\nsys.exit({code})\n")
@@ -400,6 +400,25 @@ class JobChecks(Base):
         r, = self.run_check("jobs-outcomes").results
         self.assertIn('its agent wrote "ok: two drafts" to the outcome file', r["detail"])
         self.assertEqual(r["fix"], "nothing to run: the runner stopped before recording it")
+
+    def test_maintenance_note_warns_only_when_installed_and_last_note_is_old(self):
+        notes = self.home / self.kd.MAINTENANCE_NOTES
+        notes.mkdir(parents=True)
+        self.engine(self.report())  # job not installed: nothing to say
+        self.assertEqual(self.run_check("maintenance-note").results, [])
+        report = self.report()
+        report["jobs"].append("weekly-maintenance-review")
+        self.engine(report)
+        self.assertEqual(self.run_check("maintenance-note").results[0]["detail"], "no note yet")
+        old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 10 * 86400))
+        write(notes / f"{old}-weekly-maintenance.md", "note")
+        write(notes / "2099-01-01-weekly-context-review.md", "another review")
+        r, = self.run_check("maintenance-note").results
+        self.assertEqual((r["status"], r["detail"]), ("warn", f"the newest note is from {old}, more than 8 days ago"))
+        recent = time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))
+        write(notes / f"{recent}-weekly-maintenance.md", "note")
+        r, = self.run_check("maintenance-note").results
+        self.assertEqual((r["status"], r["detail"]), ("ok", f"newest note {recent}"))
 
     def test_an_engine_that_cannot_answer_warns_once_per_check(self):
         dot = self.repo("dotfiles")
