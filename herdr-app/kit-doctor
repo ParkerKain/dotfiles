@@ -25,11 +25,17 @@ Checks (fail means drift that changes what agents do, warn means cleanup):
   worktrees      warn  no worktree without a live session is merged or older than 14 days
   checkouts      fail on another branch, warn when ahead of, behind or diverged from origin
   tracking-refs  warn  no remote-tracking ref whose branch origin deleted
+  jobs-missed    warn  every scheduled job slot in 7 days started within 20 minutes and none was skipped (job missed)
+  jobs-outcomes  warn  every run that owes a completion line in runs.jsonl has one
+  jobs-clock     warn  launchd fires jobs on this Mac's current time zone (no stale clock offset)
+  jobs-stale-panes warn  no session a job started has sat done for more than 3 days
+  hooks          warn  each hook's checks in 7 days (hooks.jsonl): under 10% failed, no gap only it had, last check recent
 """
 import argparse
 import filecmp
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -44,7 +50,8 @@ import machine  # noqa: E402
 
 FAIL_CHECKS = {"tests", "plugin-fresh", "links", "hook-targets", "skills", "vendored", "mod-links"}
 ALL_CHECKS = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
-              "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs"]
+              "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs",
+              "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks"]
 # Each repo's test entry point, relative to the repo.
 TESTS = {"kit": "scripts/test", "dotfiles": "herdr-app/test/run"}
 # role: (plugin, marketplace, folder in the repo)
@@ -55,6 +62,11 @@ TOOL_FILES = {"gpui-kit.d.ts", "jsconfig.json", "__pycache__", ".DS_Store"}
 # Commands that run the program named after them.
 INTERPRETERS = {"bash", "sh", "zsh", "python", "python3", "node", "uv", "uvx", "env"}
 STALE_DAYS = 14
+# The job engine's state, relative to home.
+JOB_STATE = ".local/state/parker-jobs"
+STALE_PANE_DAYS = 3
+HOOK_DAYS = 7
+HOOK_FAIL_RATE = 0.10  # a hook whose checks fail more often than this warns
 
 
 class Ctx:
@@ -65,6 +77,7 @@ class Ctx:
         self.no_tests = no_tests
         self.name = name
         self.results = []
+        self.cache = {}  # results several checks share, such as job missed's report
 
     def add(self, check, status, subject, detail="", fix=""):
         self.results.append({"check": check, "status": status, "subject": subject, "detail": detail, "fix": fix})
@@ -518,12 +531,205 @@ def check_tracking_refs(ctx):
             ctx.add("tracking-refs", "ok", repo.name, "no stale refs")
 
 
+def stamp(ts):
+    return time.strftime("%a %b %-d %H:%M", time.localtime(ts))
+
+
+def run_json(args, timeout=120):
+    """(parsed stdout, error text). stdout alone is parsed, so warnings on stderr don't spoil it."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {timeout}s"
+    except OSError as e:
+        return None, str(e)
+    try:
+        return json.loads(r.stdout), None
+    except ValueError:
+        return None, (r.stderr.strip() or r.stdout.strip() or f"exit {r.returncode}").splitlines()[-1]
+
+
+def job_report(ctx):
+    """job missed --json over 7 days from this machine's dotfiles engine, run once for the jobs checks.
+    (report, None) or (None, why)."""
+    if "missed" not in ctx.cache:
+        dotfiles = ctx.repo("dotfiles")
+        if not dotfiles:
+            ctx.cache["missed"] = (None, None)
+        else:
+            data, err = run_json([sys.executable, str(dotfiles / "herdr-app/jobs/job"), "missed", "--json", "--days", "7"])
+            if data is not None and not data.get("ok"):
+                data, err = None, data.get("error") or "job missed failed"
+            ctx.cache["missed"] = (data, err)
+    return ctx.cache["missed"]
+
+
+def jobs_report_or_warn(ctx, check):
+    report, err = job_report(ctx)
+    if err:
+        ctx.bad(check, "job missed", err, "run job missed --days 7 to see why")
+    return report
+
+
+def check_jobs_missed(ctx):
+    report = jobs_report_or_warn(ctx, "jobs-missed")
+    if not report:
+        return
+    found = [i for i in report["items"] if i["kind"] in ("missed", "late", "skipped", "broken")]
+    for i in found:
+        when = f"{stamp(i['slot'])} slot " if i.get("slot") else ""
+        # Running a missed slot by hand only helps the same day; older ones are a record.
+        recent = i.get("slot", 0) > time.time() - 86400
+        fix = {"missed": f"job run {i['job']} --force, if that run still matters" if recent else "",
+               "skipped": f"job run {i['job']} --force, if that run still matters" if recent else "",
+               "broken": f"fix {i['job']}'s definition (job list shows why)"}.get(i["kind"], "")
+        ctx.bad("jobs-missed", i["job"], f"{when}{i['detail']}", fix)
+    if not found:
+        ctx.add("jobs-missed", "ok", "scheduled jobs", f"{len(report['jobs'])} jobs, every slot in {report['days']} days started on time")
+
+
+def check_jobs_outcomes(ctx):
+    report = jobs_report_or_warn(ctx, "jobs-outcomes")
+    if not report:
+        return
+    lost = [i for i in report["items"] if i["kind"] == "no-completion"]
+    for i in lost:
+        ctx.bad("jobs-outcomes", i["job"], f"{i['session']} (started {stamp(i['started'])}) has no completion line in runs.jsonl",
+                f"hc get {i['session']} shows how it ended")
+    if not lost:
+        ctx.add("jobs-outcomes", "ok", "job runs", "every run that owes a completion line has one")
+
+
+def check_jobs_clock(ctx):
+    report = jobs_report_or_warn(ctx, "jobs-clock")
+    if not report:
+        return
+    off = report.get("offset")
+    if off:
+        minutes = off["seconds"] // 60
+        ctx.bad("jobs-clock", "launchd", f"scheduled jobs fire {abs(minutes)} min {'late' if minutes >= 0 else 'early'} "
+                f"(median of {off['samples']} fires): the time zone changed {stamp(off['since'])}, after the Mac started",
+                "restart the Mac")
+    elif report.get("clock"):
+        ctx.bad("jobs-clock", "launchd", f"{report['clock']}; no fires since to measure the offset", "restart the Mac")
+    else:
+        ctx.add("jobs-clock", "ok", "launchd", "schedules fire on this machine's time zone")
+
+
+def hc_json(*args):
+    """hc's JSON answer, or None when hc is missing or fails."""
+    if not shutil.which("hc"):
+        return None
+    data, _ = run_json(["hc", *args, "--json"], timeout=20)
+    return data
+
+
+def check_jobs_stale_panes(ctx):
+    listed = hc_json("ls")
+    if listed is None:
+        return
+    now, stale = time.time(), 0
+    for t in listed.get("terminals") or []:
+        if t.get("machine") or t.get("state") != "live" or t.get("status") != "done":
+            continue
+        info = hc_json("get", t["address"]) or {}
+        job = (info.get("labels") or {}).get("job")
+        since = (info.get("status_ms") or 0) / 1000
+        if not job or not since or now - since < STALE_PANE_DAYS * 86400:
+            continue
+        stale += 1
+        msg = ((info.get("status") or {}).get("msg") or "").strip()
+        ctx.bad("jobs-stale-panes", f"{t.get('name') or t['address']} ({t['address']})",
+                f"started by job {job}, done for {int((now - since) // 86400)} days" + (f": {msg}" if msg else ""),
+                f"read it, then run herdr-closeout in {t['address']}")
+    if not stale:
+        ctx.add("jobs-stale-panes", "ok", "job sessions", f"none done for more than {STALE_PANE_DAYS} days")
+
+
+def installed_hooks(home):
+    """{hook: interval seconds} for every hook schedule the job engine wrote (launchd or systemd)."""
+    hooks = {}
+    for p in sorted((home / "Library/LaunchAgents").glob("com.parker.hook.*.plist")):
+        try:
+            hooks[p.stem.split(".", 3)[3]] = int(plistlib.loads(p.read_bytes()).get("StartInterval") or 300)
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            hooks[p.stem.split(".", 3)[3]] = 300
+    for p in sorted((home / ".config/systemd/user").glob("parker-hook-*.timer")):
+        m = re.search(r"OnUnitActiveSec=(\d+)", p.read_text())
+        hooks[p.stem.removeprefix("parker-hook-")] = int(m[1]) if m else 300
+    return hooks
+
+
+def check_hooks(ctx):
+    installed = installed_hooks(ctx.home)
+    log = ctx.home / JOB_STATE / "hooks.jsonl"
+    if not log.exists():
+        if installed:
+            ctx.bad("hooks", "hooks.jsonl", f"no check history yet for {short(sorted(installed))}",
+                    "job check writes it on each check; look again after the next one")
+        return
+    now = time.time()
+    lines = []
+    for line in log.read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("hook") and isinstance(r.get("ts"), (int, float)) and r["ts"] >= now - HOOK_DAYS * 86400:
+            lines.append(r)
+    by_hook = {}
+    for r in lines:
+        by_hook.setdefault(r["hook"], []).append(r)
+    for hook in sorted(set(installed) | set(by_hook)):
+        rows = sorted(by_hook.get(hook, []), key=lambda r: r["ts"])
+        interval = installed.get(hook, 300)
+        if not rows:
+            ctx.bad("hooks", hook, f"no checks recorded in {HOOK_DAYS} days", f"job check {hook}, and job list to see its schedule")
+            continue
+        checks = [r for r in rows if not r.get("skipped")]
+        failed = [r for r in checks if not r.get("ok")]
+        rate = len(failed) / len(checks) if checks else 0
+        # Gaps: the Mac asleep stops every hook at once, so a gap counts against this hook only
+        # when another hook kept checking through it.
+        others = sorted(r["ts"] for r in lines if r["hook"] != hook)
+        longest, own = (0, None), (0, None)
+        for a, b in zip(rows, rows[1:]):
+            gap = b["ts"] - a["ts"]
+            if gap > longest[0]:
+                longest = (gap, a["ts"])
+            inside = sum(1 for t in others if a["ts"] + interval < t < b["ts"] - interval)
+            if gap > 3 * interval and inside >= 2 and gap > own[0]:
+                own = (gap, a["ts"])
+        span = f"since {stamp(rows[0]['ts'])}" if rows[0]["ts"] > now - HOOK_DAYS * 86400 + 86400 else f"in {HOOK_DAYS} days"
+        detail = (f"{len(checks)} checks {span}, {len(failed)} failed ({rate:.0%}), longest gap {hours(longest[0])}"
+                  + (f" from {stamp(longest[1])}" if longest[1] else ""))
+        problems = []
+        if checks and rate > HOOK_FAIL_RATE:
+            last_err = next((r.get("error") for r in reversed(failed) if r.get("error")), "")
+            problems.append(f"more than {HOOK_FAIL_RATE:.0%} failed" + (f", last: {last_err}" if last_err else ""))
+        if own[1]:
+            problems.append(f"no checks for {hours(own[0])} from {stamp(own[1])} while other hooks ran")
+        if now - rows[-1]["ts"] > 3 * interval:
+            problems.append(f"last check {hours(now - rows[-1]['ts'])} ago")
+        if problems:
+            ctx.bad("hooks", hook, f"{detail}; {'; '.join(problems)}",
+                    f"look at ~/Library/Logs/com.parker.hook.{hook}.log and run job check {hook}")
+        else:
+            ctx.add("hooks", "ok", hook, detail)
+
+
+def hours(seconds):
+    seconds = int(seconds)
+    return f"{seconds // 60} min" if seconds < 7200 else f"{seconds // 3600} h"
+
+
 CHECKS = {
     "tests": check_tests, "plugin-fresh": check_plugin_fresh, "links": check_links,
     "hook-targets": check_hook_targets, "hooks-live": check_hooks_live, "skills": check_skills,
     "vendored": check_vendored, "modes": check_modes, "feedback": check_feedback,
     "mod-links": check_mod_links, "worktrees": check_worktrees, "checkouts": check_checkouts,
-    "tracking-refs": check_tracking_refs,
+    "tracking-refs": check_tracking_refs, "jobs-missed": check_jobs_missed, "jobs-outcomes": check_jobs_outcomes,
+    "jobs-clock": check_jobs_clock, "jobs-stale-panes": check_jobs_stale_panes, "hooks": check_hooks,
 }
 
 

@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import subprocess
 import tempfile
 import time
@@ -350,6 +351,138 @@ class GitChecks(Base):
         ctx = self.run_check("tracking-refs")
         self.assertEqual((ctx.results[0]["status"], ctx.results[0]["detail"]), ("warn", "1 refs to deleted branches: origin/gone"))
         self.assertEqual(self.run_check("tracking-refs", offline=True).results, [])
+
+
+class JobChecks(Base):
+    def engine(self, report, code=0):
+        """A dotfiles repo whose job engine answers `missed --json --days 7` with this report."""
+        dot = self.repo("dotfiles")
+        write(dot / "herdr-app/jobs/job", "import json, sys\n"
+              "assert sys.argv[1:] == ['missed', '--json', '--days', '7'], sys.argv\n"
+              f"print(json.dumps({report!r}))\nsys.exit({code})\n")
+
+    def report(self, items=(), offset=None, clock=None):
+        return {"ok": True, "days": 7, "jobs": ["client-brief", "session-prep"], "clock": clock, "offset": offset,
+                "items": list(items)}
+
+    def test_quiet_records_pass_all_three(self):
+        self.engine(self.report())
+        ctx = self.ctx()
+        self.kd.doctor(ctx, ["jobs-missed", "jobs-outcomes", "jobs-clock"])
+        self.assertEqual([r["status"] for r in ctx.results], ["ok", "ok", "ok"])
+        self.assertIn("2 jobs, every slot in 7 days", ctx.results[0]["detail"])
+
+    def test_missed_late_skipped_lost_and_the_clock_each_warn(self):
+        now = int(time.time())
+        items = [{"job": "client-brief", "kind": "missed", "slot": now - 3 * 86400, "detail": "no start within 90 minutes"},
+                 {"job": "client-brief", "kind": "skipped", "slot": now - 3600, "detail": "skipped: paused (by demo)"},
+                 {"job": "client-brief", "kind": "late", "slot": now - 86400 * 2, "detail": "started 34 min late, at 06:34"},
+                 {"job": "session-prep", "kind": "no-completion", "session": "session-prep-1127-1730",
+                  "started": now - 4 * 86400, "detail": "session-prep-1127-1730 has no completion line"}]
+        offset = {"seconds": 3600, "median": 3651, "samples": 13, "since": now - 24 * 86400}
+        self.engine(self.report(items, offset, clock="the time zone changed"))
+        ctx = self.ctx()
+        self.kd.doctor(ctx, ["jobs-missed", "jobs-outcomes", "jobs-clock"])
+        rows = [(r["check"], r["status"], r["subject"]) for r in ctx.results]
+        self.assertEqual(rows, [("jobs-missed", "warn", "client-brief")] * 3 + [
+            ("jobs-outcomes", "warn", "session-prep"), ("jobs-clock", "warn", "launchd")])
+        missed, skipped, late, lost, clock = ctx.results
+        self.assertEqual(missed["fix"], "")  # three days ago: nothing to run now
+        self.assertEqual(skipped["fix"], "job run client-brief --force, if that run still matters")
+        self.assertIn("started 34 min late", late["detail"])
+        self.assertIn("session-prep-1127-1730", lost["detail"])
+        self.assertEqual((clock["fix"], clock["detail"][:36]), ("restart the Mac", "scheduled jobs fire 60 min late (med"))
+
+    def test_an_engine_that_cannot_answer_warns_once_per_check(self):
+        dot = self.repo("dotfiles")
+        write(dot / "herdr-app/jobs/job", "import sys\nprint('usage: job ...', file=sys.stderr)\nsys.exit(2)\n")
+        ctx = self.ctx()
+        self.kd.doctor(ctx, ["jobs-missed", "jobs-clock"])
+        self.assertEqual([(r["status"], r["detail"]) for r in ctx.results], [("warn", "usage: job ...")] * 2)
+
+    def test_stale_panes(self):
+        now_ms = int(time.time() * 1000)
+        terminals = {"terminals": [
+            {"address": "t5v", "name": "weekly-voice-review-1113-1530", "state": "live", "status": "done"},
+            {"address": "t6", "name": "fresh", "state": "live", "status": "done"},
+            {"address": "t7", "name": "mine", "state": "live", "status": "done"},
+            {"address": "t8", "name": "busy", "state": "live", "status": "working"},
+            {"address": "t9", "machine": "omarchy", "state": "live", "status": "done"}]}
+        gets = {"t5v": {"labels": {"job": "weekly-voice-review"}, "status_ms": now_ms - 17 * 86400000,
+                        "status": {"state": "done", "msg": "2 rules on a branch"}},
+                "t6": {"labels": {"job": "client-brief"}, "status_ms": now_ms - 3600000},
+                "t7": {"labels": {}, "status_ms": now_ms - 30 * 86400000}}
+        calls = []
+
+        def hc(*args):
+            calls.append(args)
+            return terminals if args == ("ls",) else gets.get(args[1])
+        with mock.patch.object(self.kd, "hc_json", hc):
+            ctx = self.run_check("jobs-stale-panes")
+        self.assertEqual(self.statuses(ctx, "jobs-stale-panes"), [("warn", "weekly-voice-review-1113-1530 (t5v)")])
+        self.assertIn("done for 17 days: 2 rules on a branch", ctx.results[0]["detail"])
+        self.assertEqual(ctx.results[0]["fix"], "read it, then run herdr-closeout in t5v")
+        self.assertNotIn(("get", "t8"), calls)
+        terminals["terminals"] = terminals["terminals"][1:]
+        with mock.patch.object(self.kd, "hc_json", hc):
+            self.assertEqual(self.statuses(self.run_check("jobs-stale-panes"), "jobs-stale-panes"), [("ok", "job sessions")])
+        with mock.patch.object(self.kd, "hc_json", lambda *a: None):  # no hc on this machine
+            self.assertEqual(self.run_check("jobs-stale-panes").results, [])
+
+
+class HooksCheck(Base):
+    def install(self, *names, interval=300):
+        for name in names:
+            write(self.home / f"Library/LaunchAgents/com.parker.hook.{name}.plist",
+                  plistlib.dumps({"Label": f"com.parker.hook.{name}", "StartInterval": interval}).decode())
+
+    def log(self, rows):
+        write(self.home / ".local/state/parker-jobs/hooks.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+
+    def checks(self, hook, start, end, step=300, **extra):
+        return [{"hook": hook, "ts": t, "ok": True, "duration_ms": 900} | extra for t in range(int(start), int(end), step)]
+
+    def test_a_missing_history_warns_only_when_hooks_are_installed(self):
+        self.assertEqual(self.run_check("hooks").results, [])
+        self.install("mail-inbox", "new-meetings")
+        ctx = self.run_check("hooks")
+        self.assertEqual(self.statuses(ctx, "hooks"), [("warn", "hooks.jsonl")])
+        self.assertIn("mail-inbox, new-meetings", ctx.results[0]["detail"])
+
+    def test_healthy_hooks_report_their_numbers(self):
+        self.install("mail-inbox", "new-meetings")
+        now = time.time()
+        # Both stop overnight together (the Mac asleep), which is not this hook's gap.
+        rows = []
+        for hook in ("mail-inbox", "new-meetings"):
+            rows += self.checks(hook, now - 2 * 86400, now - 86400 - 8 * 3600) + self.checks(hook, now - 86400, now)
+        rows.append({"hook": "mail-inbox", "ts": int(now - 86400 + 30), "ok": False, "error": "DNS"})
+        rows.append({"hook": "mail-inbox", "ts": int(now - 86400 + 60), "ok": True, "skipped": "paused"})
+        self.log(rows)
+        ctx = self.run_check("hooks")
+        self.assertEqual(self.statuses(ctx, "hooks"), [("ok", "mail-inbox"), ("ok", "new-meetings")])
+        self.assertRegex(ctx.results[0]["detail"], r"^\d+ checks since .+, 1 failed \(0%\), longest gap 8 h from ")
+
+    def test_failures_a_gap_only_one_hook_had_and_a_stopped_hook_warn(self):
+        self.install("mail-inbox", "new-meetings")
+        now = time.time()
+        mail = self.checks("mail-inbox", now - 86400, now - 10 * 3600) + self.checks("mail-inbox", now - 5 * 3600, now)
+        meet = self.checks("new-meetings", now - 86400, now - 3600, ok=False, error="Transcript Machine returned HTTP 502")
+        self.log(mail + meet)
+        ctx = self.run_check("hooks")
+        by = {r["subject"]: r for r in ctx.results}
+        self.assertEqual(by["mail-inbox"]["status"], "warn")
+        self.assertIn("no checks for 5 h from", by["mail-inbox"]["detail"])
+        self.assertEqual(by["new-meetings"]["status"], "warn")
+        self.assertIn("(100%)", by["new-meetings"]["detail"])
+        self.assertIn("last: Transcript Machine returned HTTP 502", by["new-meetings"]["detail"])
+        self.assertRegex(by["new-meetings"]["detail"], r"last check 6\d min ago")
+
+    def test_an_installed_hook_with_no_lines_in_the_window_warns(self):
+        self.install("mail-inbox")
+        self.log([{"hook": "mail-inbox", "ts": int(time.time() - 9 * 86400), "ok": True}])
+        ctx = self.run_check("hooks")
+        self.assertEqual((ctx.results[0]["status"], ctx.results[0]["detail"]), ("warn", "no checks recorded in 7 days"))
 
 
 class Main(Base):

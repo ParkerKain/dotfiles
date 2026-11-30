@@ -40,6 +40,8 @@ rules = [
 
 [doctor]
 # kit-doctor's checkouts (by role) and the checks that apply here. No kit, voice store or agent-wt on
-# Omarchy, and tmux is in use, so links, hooks-live, modes, feedback and worktrees are Mac-only.
+# Omarchy, and tmux is in use, so links, hooks-live, modes, feedback and worktrees are Mac-only. Its jobs
+# run on systemd, which keeps the time zone current, and it has no hooks, so jobs-clock and hooks are too.
 repos = { dotfiles = "~/dotfiles", core = "~/Projects/parker-plugins" }
-checks = ["tests", "plugin-fresh", "hook-targets", "skills", "vendored", "mod-links", "checkouts", "tracking-refs"]
+checks = ["tests", "plugin-fresh", "hook-targets", "skills", "vendored", "mod-links", "checkouts", "tracking-refs",
+          "jobs-missed", "jobs-outcomes", "jobs-stale-panes"]
