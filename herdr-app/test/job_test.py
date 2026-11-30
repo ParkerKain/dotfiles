@@ -206,6 +206,56 @@ class JobTest(unittest.TestCase):
         self.job("check", "mail-inbox", "--force")
         self.assertTrue((self.tmp / "checked").exists())
 
+    def hook_lines(self):
+        return [json.loads(line) for line in (self.tmp / "state/hooks.jsonl").read_text().splitlines()]
+
+    def test_each_check_appends_a_dated_private_line_to_hooks_jsonl(self):
+        self.hook()
+        self.assertFalse((self.tmp / "state/hooks.jsonl").exists())  # no history yet is fine
+        self.job("check", "mail-inbox", env={"XPC_SERVICE_NAME": "com.parker.hook.mail-inbox"})
+        line, = self.hook_lines()
+        self.assertEqual({k: line[k] for k in ("hook", "ok", "via")}, {"hook": "mail-inbox", "ok": True, "via": "schedule"})
+        self.assertIsInstance(line["duration_ms"], int)
+        self.assertAlmostEqual(line["ts"], __import__("time").time(), delta=60)
+        self.assertEqual((self.tmp / "state/hooks.jsonl").stat().st_mode & 0o777, 0o600)
+        self.job("pause", "--by", "demo")
+        self.job("check", "mail-inbox")
+        self.assertEqual({k: self.hook_lines()[-1][k] for k in ("ok", "skipped", "by", "duration_ms")},
+                         {"ok": True, "skipped": "paused", "by": "demo", "duration_ms": 0})
+
+    def test_a_failed_check_records_its_error_without_long_urls(self):
+        self.hook()
+        token = "https://graph.microsoft.com/v1.0/me/mailFolders('inbox')/messages/delta?$deltatoken=" + "x" * 300
+        (self.defs / "hook.py").write_text(textwrap.dedent(f"""\
+            import json, sys
+            print("Graph GET {token} failed: 502", file=sys.stderr)
+            print(json.dumps({{"ok": False, "error": "Graph check failed at {token}"}}))
+            sys.exit(1)
+            """))
+        self.assertEqual(self.job("check", "mail-inbox", check=False).returncode, 1)
+        line, = self.hook_lines()
+        self.assertEqual((line["ok"], line["exit"]), (False, 1))
+        self.assertEqual(line["error"], "Graph check failed at graph.microsoft.com")
+        self.assertNotIn("deltatoken", (self.tmp / "state/hooks.jsonl").read_text())
+        # With nothing usable on stdout, the last stderr line stands in, cut to its host and 200 characters.
+        (self.defs / "hook.py").write_text(f"import sys\nprint({'could not reach ' + token + ' '!r} + 'y' * 400, file=sys.stderr)\nsys.exit(3)\n")
+        self.job("check", "mail-inbox", check=False)
+        err = self.hook_lines()[-1]["error"]
+        self.assertTrue(err.startswith("could not reach graph.microsoft.com y"))
+        self.assertEqual(len(err), 200)
+
+    def test_hooks_jsonl_keeps_thirty_days(self):
+        self.hook()
+        state = self.tmp / "state"
+        state.mkdir()
+        now = int(__import__("time").time())
+        old = [{"hook": "mail-inbox", "ts": now - d * 86400, "ok": True} for d in (40, 32, 29, 1)]
+        (state / "hooks.jsonl").write_text("".join(json.dumps(x) + "\n" for x in old))
+        (state / "hooks.jsonl").chmod(0o644)
+        self.job("check", "mail-inbox")
+        self.assertEqual([round((now - x["ts"]) / 86400) for x in self.hook_lines()], [29, 1, 0])
+        self.assertEqual((state / "hooks.jsonl").stat().st_mode & 0o777, 0o600)
+
     def test_resume_by_someone_else_keeps_the_pause(self):
         self.job("pause")
         self.assertIsNotNone(json.loads(self.job("resume", "--by", "demo").stdout)["paused"])

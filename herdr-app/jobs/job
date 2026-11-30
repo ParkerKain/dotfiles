@@ -37,7 +37,7 @@ is a daemon: the scheduler fires `job run` or `job check`.
   job refresh [--check]     rewrite the schedule of every job and hook that's turned on,
                             so it runs this engine; list schedules with no definition here
 """
-import argparse, json, os, plistlib, re, shutil, subprocess, sys, time
+import argparse, fcntl, json, os, plistlib, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +65,9 @@ RUNS = STATE / "runs.jsonl"
 # Completion lines date from the engine of 27 Nov 2026 (88767a8). Older close_when_done runs never
 # wrote one, so job missed only expects one from runs started after this.
 COMPLETION_SINCE = 1795815464
+# One line per hook check (hook, ts, duration_ms, ok, result or error), kept for HOOK_DAYS days.
+HOOKS_LOG = STATE / "hooks.jsonl"
+HOOK_DAYS = 30
 # While this file exists, scheduled job runs and hook checks skip.
 PAUSED = STATE / "paused"
 LAUNCHD = Path(os.environ.get("JOB_LAUNCHD_DIR", HOME / "Library/LaunchAgents"))
@@ -600,17 +603,96 @@ def hook_script(hook, *args, timeout):
     return subprocess.run([python(), str(hook["script"]), *args], capture_output=True, text=True, timeout=timeout)
 
 
+URL = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/\s?#'\"<>]+)[^\s\"<>]*", re.I)
+
+
+def scrub(text, limit=200):
+    """One short line for hooks.jsonl: URLs cut to their host (a Graph delta link carries a token)."""
+    text = " ".join(URL.sub(lambda m: m.group(1), str(text)).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def hook_record(name, ts, **fields):
+    """Append one check to hooks.jsonl (0600), and drop lines older than HOOK_DAYS about once a day.
+    The lock keeps the two hooks' checks from losing each other's lines while one prunes."""
+    HOOKS_LOG.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(HOOKS_LOG, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "r+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        if os.fstat(f.fileno()).st_mode & 0o077:
+            os.fchmod(f.fileno(), 0o600)
+        cutoff = time.time() - HOOK_DAYS * 86400
+        f.seek(0)
+        try:
+            oldest = json.loads(f.readline())["ts"]
+        except (ValueError, KeyError, TypeError):
+            oldest = None
+        if oldest is not None and oldest < cutoff - 86400:
+            f.seek(0)
+            kept = []
+            for line in f.read().splitlines():
+                try:
+                    if json.loads(line)["ts"] >= cutoff:
+                        kept.append(line + "\n")
+                except (ValueError, KeyError, TypeError):
+                    pass
+            f.seek(0)
+            f.truncate()
+            f.write("".join(kept))
+        f.write(json.dumps({"hook": name, "ts": int(ts)} | fields) + "\n")
+
+
+def note_check(name, ts, **fields):
+    """hook_record, but a full disk or a bad state folder must never stop the check itself."""
+    try:
+        hook_record(name, ts, **fields)
+    except OSError as exc:
+        print(f"job: could not write {HOOKS_LOG}: {exc}", file=sys.stderr)
+
+
 def check(args):
     hook = load(args.name)
     if hook["kind"] != "hook":
         die(f"{hook['name']} is a job; use `job run {hook['name']}`")
+    started = time.time()
+    how = started_by("hook", hook["name"])
     # Paused: skip without running the check, so the first check after resuming catches up.
-    if paused() and not args.force:
+    pause = paused()
+    if pause and not args.force:
+        note_check(hook["name"], started, duration_ms=0, ok=True, skipped="paused",
+                   **({"by": pause["by"]} if pause.get("by") else {}), **how)
         print(json.dumps({"ok": True, "result": "paused", "triggered": 0}))
         return
-    out = hook_script(hook, "check", timeout=600)
+    try:
+        out = hook_script(hook, "check", timeout=600)
+    except subprocess.TimeoutExpired:
+        note_check(hook["name"], started, duration_ms=int((time.time() - started) * 1000), ok=False,
+                   error="check timed out after 600s", **how)
+        die(f"{hook['name']}: check timed out after 600s")
     sys.stdout.write(out.stdout)
     sys.stderr.write(out.stderr)
+    # The script's answer is its last JSON line. Its stderr can hold whole request URLs, so only
+    # the last stderr line goes in, scrubbed, and only when stdout said nothing usable.
+    data = {}
+    for line in reversed(out.stdout.splitlines()):
+        try:
+            data = json.loads(line)
+            break
+        except ValueError:
+            continue
+    data = data if isinstance(data, dict) else {}
+    ok = out.returncode == 0 and data.get("ok") is True
+    fields = {"duration_ms": int((time.time() - started) * 1000), "ok": ok}
+    if data.get("result") is not None:
+        fields["result"] = scrub(data["result"])
+    if not ok:
+        last_err = next((line for line in reversed(out.stderr.splitlines()) if line.strip()), "")
+        fields["error"] = scrub(data.get("error") or last_err or f"exit {out.returncode}")
+    if data.get("triggered"):
+        fields["triggered"] = data["triggered"]
+    if out.returncode:
+        fields["exit"] = out.returncode
+    note_check(hook["name"], started, **fields, **how)
     sys.exit(out.returncode)
 
 
