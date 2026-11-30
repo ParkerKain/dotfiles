@@ -3,7 +3,7 @@
 // the panes or the focused pane change. It only runs while the mod is an overlay, so a copy of the
 // mod in a side panel never pulls the keyboard off a terminal.
 //
-// Each overlay mod links this file into its folder (mods/<mod>/hold-keyboard.js), since a mod can only
+// Each overlay mod keeps a copy of this file in its folder (mods/<mod>/hold-keyboard.js), since a mod can only
 // import from its own folder. Call stop() before the mod opens a tab or pane itself.
 import { checking, focused, panes, props } from "herdr";
 

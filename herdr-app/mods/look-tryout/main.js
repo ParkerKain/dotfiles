@@ -363,7 +363,7 @@ export default class LookTryout extends View {
     });
   }
 
-  // Puts back whatever the tryout changed. One restore.py process does the writes, because a closing
+  // Puts back whatever the tryout changed. One `helper.py restore` process does the writes, because a closing
   // window's own tasks are cancelled after 250 ms while a process it started keeps running.
   restore() {
     const o = this.original, c = this.current;

@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -146,7 +147,11 @@ def build_layout(background: Path, look=LOOK) -> None:
 
     walk(layout)
     # Written to the Herdr home directly: it is generated, so it isn't kept in dotfiles.
-    (HOME / "layouts/Frosted.json").write_text(json.dumps(layout, indent=2) + "\n")
+    # Written by rename, so Herdr never reads a half-written layout.
+    dest = HOME / "layouts/Frosted.json"
+    tmp = dest.with_name(f".{dest.name}.frost-tmp")
+    tmp.write_text(json.dumps(layout, indent=2) + "\n")
+    os.replace(tmp, dest)
 
 
 def current_background() -> Path:
