@@ -376,6 +376,78 @@ esac
         self.fake_session("error")
         self.assertTrue(json.loads(self.job("run", "plain").stdout)["outcome"].startswith("error:"))
 
+    def keep_session(self, blocked_waits=0, outcome="ok: proposed two rules"):
+        """hc for a keep run: run starts t1, get reports a working turn, wait answers blocked
+        blocked_waits times and then done, after writing the outcome file. Logs every call."""
+        log = self.tmp / "calls.log"
+        (self.tmp / "bin/hc").write_text(f"""#!/bin/sh
+echo "hc $*" >> '{log}'
+case "$1" in
+  run) echo '{{"address": "t1"}}' ;;
+  get) echo '{{"state": "live", "status": {{"state": "working"}}, "turn": 1}}' ;;
+  wait)
+    n=$(cat '{self.tmp}/waits' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '{self.tmp}/waits'
+    if [ $n -le {blocked_waits} ]; then echo '{{"status": "blocked", "reason": "status"}}'
+    else echo '{outcome}' > '{self.tmp}/state/review.outcome'; echo '{{"status": "done", "reason": "status"}}'; fi ;;
+  *) echo '{{}}' ;;
+esac
+""")
+        return log
+
+    def test_a_keep_job_records_its_outcome_and_leaves_the_session_open(self):
+        self.write("review", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "Review it. End with a table."\noutcome = "keep"\n')
+        log = self.keep_session(blocked_waits=2)
+        out = json.loads(self.job("run", "review").stdout)
+        self.assertEqual((out["status"], out["outcome"], out["closed"]), ("done", "ok: proposed two rules", False))
+        calls = log.read_text()
+        # The prompt asks for the same outcome line as close_when_done, after the job's own ending.
+        self.assertIn("End with a table.\n\n## Recording the outcome\n\nAs your very last step, write one line to", calls)
+        self.assertIn("leaves this session open for me to review", calls)
+        self.assertNotIn("/exit", calls)
+        self.assertNotIn("keep --json t1 --off", calls)
+        self.assertNotIn("hc rm", calls)
+        # It waited out the two blocked answers instead of recording "blocked".
+        self.assertEqual((self.tmp / "waits").read_text().strip(), "3")
+        start, done = self.runs()
+        self.assertEqual(start["expect"], "keep")
+        self.assertEqual({k: done[k] for k in ("session", "ts", "status", "outcome", "closed")},
+                         {"session": start["session"], "ts": start["ts"], "status": "done",
+                          "outcome": "ok: proposed two rules", "closed": False})
+        # job status shows the outcome after the pane is gone (hc get reports nothing live now).
+        (self.tmp / "bin/hc").write_text("#!/bin/sh\necho '{}'\n")
+        row, = json.loads(self.job("status").stdout)["jobs"]
+        self.assertEqual((row["keep"], row["outcome"]["text"], row["outcome"]["session"]),
+                         (True, "ok: proposed two rules", start["session"]))
+        self.assertEqual(row["last"]["state"], "gone")
+
+    def test_a_keep_run_gives_up_on_a_blocked_session_after_its_limit(self):
+        self.write("review", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\noutcome = "keep"\n')
+        self.keep_session(blocked_waits=10**6)
+        out = json.loads(self.job("run", "review", env={"JOB_POLL_SECONDS": "0.000001"}).stdout)
+        self.assertEqual(out["status"], "blocked")
+        self.assertTrue(out["outcome"].startswith("no outcome: session ended with status blocked"))
+
+    def test_an_outcome_written_after_the_completion_line_shows_in_status(self):
+        self.write("review", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\noutcome = "keep"\n')
+        state = self.tmp / "state"
+        state.mkdir()
+        (state / "runs.jsonl").write_text(
+            '{"job": "review", "session": "review-1127-1600", "address": "t1", "ts": 1000, "expect": "keep"}\n'
+            '{"job": "review", "session": "review-1127-1600", "address": "t1", "ts": 1000, "status": "blocked", '
+            '"duration": 60, "outcome": "no outcome: session ended with status blocked", "closed": false}\n')
+        row, = json.loads(self.job("status").stdout)["jobs"]
+        self.assertEqual((row["outcome"]["text"], row["outcome"]["ts"]), ("no outcome: session ended with status blocked", 1060))
+        (state / "review.outcome").write_text("blocked: needs a decision on rule 2\n")
+        row, = json.loads(self.job("status").stdout)["jobs"]
+        self.assertEqual((row["outcome"]["text"], row["outcome"]["session"]), ("blocked: needs a decision on rule 2", "review-1127-1600"))
+
+    def test_outcome_accepts_only_keep_and_not_with_close_when_done(self):
+        self.write("a", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\noutcome = "close"\n')
+        self.write("b", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\noutcome = "keep"\nclose_when_done = true\n')
+        rows = {r["name"]: r["error"] for r in json.loads(self.job("status").stdout)["jobs"]}
+        self.assertIn('can only be "keep"', rows["a"])
+        self.assertIn("drop close_when_done", rows["b"])
+
     def test_status_warns_when_the_zone_changed_after_boot(self):
         changed = {"JOB_BOOT_TIME": "{ sec = 1000, usec = 0 } Mon", "JOB_ZONE_CHANGED": "2000"}
         self.assertIn("restart the Mac", json.loads(self.job("status", env=changed).stdout)["clock"])

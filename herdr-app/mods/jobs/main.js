@@ -216,8 +216,12 @@ export default class Jobs extends View {
         .when(job.error, (el) => el.child(div().text_color(t.blocked).child(job.error)))
         .child(h_flex().gap(8).text_color(t.dim)
           .child(div().flex_1().min_w(0).truncate().child(last ? `Last ${day(last.ts, now)} ${clock(last.ts)}` : "Last: never"))
-          .when(job.next && job.loaded, (el) => el.child(div().child(`Next ${day(job.next, now)} ${clock(job.next)}`))));
+          .when(job.next && job.loaded, (el) => el.child(div().child(`Next ${day(job.next, now)} ${clock(job.next)}`))))
+        // The run's outcome line stays here after its session is closed.
+        .when(job.outcome, (el) => el.child(div().truncate().text_color(outcomeTone(job.outcome.text))
+          .child(`${day(job.outcome.ts, now)} ${clock(job.outcome.ts)} · ${job.outcome.text}`)));
     };
+    const outcomeTone = (text) => /^ok\b/i.test(text) ? t.done : /^(blocked|error)\b/i.test(text) ? t.blocked : t.muted;
     const hookRow = (hook) => {
       const check = hook.last_check, fired = hook.last_trigger;
       const busy = this.starting === hook.name;

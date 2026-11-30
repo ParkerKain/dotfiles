@@ -62,7 +62,9 @@ function render(name, {platform, keysFile, layout, setup, props = {}, ids = []})
 const MAC = {platform: 'macos', keysFile: 'machines/mac/keys.json', layout: trimmed(['files', 'changes', 'ops-tasks', 'jobs', 'day-view', 'artifacts', 'call-sheet', 'factory', 'claude-usage'])};
 const OMARCHY = {platform: 'linux', keysFile: 'machines/omarchy/keys.json', layout: trimmed(['files', 'changes', 'jobs'])};
 const jobs = mod => {
-  mod.jobs = [{name: 'a', agent: 'claude', times: ['05:00'], weekdays: [1, 2, 3, 4, 5], next: 1, loaded: true, last: null, error: null}];
+  mod.jobs = [{name: 'a', agent: 'claude', times: ['05:00'], weekdays: [1, 2, 3, 4, 5], next: 1, loaded: true, last: null, error: null},
+    {name: 'b', agent: 'codex', times: ['15:00'], weekdays: [5], next: 2, loaded: true, error: null, keep: true,
+      last: {ts: 1, session: 'b-1', address: null, state: 'gone'}, outcome: {ts: 2, session: 'b-1', text: 'ok: proposed two rules'}}];
   mod.hooks = [{name: 'mail-inbox', title: 'Mail inbox', interval: 300, loaded: true, last_check: null, last_trigger: null, error: 'boom'}];
 };
 

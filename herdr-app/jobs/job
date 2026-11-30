@@ -71,6 +71,8 @@ LAUNCHD = Path(os.environ.get("JOB_LAUNCHD_DIR", HOME / "Library/LaunchAgents"))
 SYSTEMD = Path(os.environ.get("JOB_SYSTEMD_DIR", HOME / ".config/systemd/user"))
 # One second between polls of Herdr. Tests shorten it so waits don't sleep for real.
 POLL = float(os.environ.get("JOB_POLL_SECONDS", "1"))
+# How long a keep run waits out a blocked session (a permission or input prompt), in polls: 12 hours.
+KEEP_BLOCKED_POLLS = 12 * 3600
 # Tests and dry runs set this to "none" so nothing is loaded into the real scheduler.
 SCHEDULER = os.environ.get("JOB_SCHEDULER") or ("systemd" if LINUX else "launchd")
 
@@ -168,6 +170,10 @@ def checked(item):
         item["prompt"] = (path.parent / item["prompt_file"]).read_text()
     if not item.get("prompt", "").strip():
         raise DefError(f"{name}: needs prompt or prompt_file")
+    if item.get("outcome", "keep") != "keep":
+        raise DefError(f'{name}: outcome can only be "keep"')
+    if item.get("outcome") and item.get("close_when_done"):
+        raise DefError(f'{name}: outcome = "keep" leaves the session open, so drop close_when_done')
     sched = item.get("schedule")
     if sched is not None:
         for t in times_of(sched):
@@ -412,14 +418,19 @@ def run(args):
     require_visible = job.get("require_visible") is True
     prompt = job["prompt"]
     close = bool(job.get("close_when_done"))
+    keep = job.get("outcome") == "keep"
     outcome = outcome_file(job["name"])
     outcome.parent.mkdir(parents=True, exist_ok=True)
     outcome.unlink(missing_ok=True)
+    ask = (f"As your very last step, write one line to `{outcome}`: `ok: <what changed, or no changes>` "
+           "when the run finished, or `blocked: <why>` when something stopped it. ")
     if close:
-        prompt += ("\n\n## Closing this session\n\n"
-                   f"As your very last step, write one line to `{outcome}`: `ok: <what changed, or no changes>` "
-                   "when the run finished, or `blocked: <why>` when something stopped it. "
+        prompt += ("\n\n## Closing this session\n\n" + ask +
                    "After `ok`, the job runner exits this session; after `blocked`, or no file, it stays open for me.\n")
+    elif keep:
+        prompt += ("\n\n## Recording the outcome\n\n" + ask +
+                   "The job runner records that line and leaves this session open for me to review. "
+                   "The file is separate from your final reply, which still ends as asked above.\n")
     if require_visible:
         addr = session = start_visible(job, prompt)
     else:
@@ -436,7 +447,8 @@ def run(args):
             herdr_do("tab.close", {"id": placeholder, "confirmed": True})
         name_tab(addr, job.get("tab") or job["name"].replace("-", " ").capitalize())
     # expect says this run will get a completion line, so job missed can tell a lost one from none due.
-    record(job["name"], session, addr, ts=int(started_at), **({"expect": "close"} if close else {}),
+    expect = "close" if close else "keep" if keep else None
+    record(job["name"], session, addr, ts=int(started_at), **({"expect": expect} if expect else {}),
            **started_by("job", job["name"]))
     info, status = wait_for_start(addr)
     if status is None or (status == "idle" and info.get("turn", 0) == 0):
@@ -451,16 +463,28 @@ def run(args):
                               "why": "agent did not start a turn within 10 minutes. "
                                      f"Open it (hc attach {session}) to check for a startup prompt."}))
             sys.exit(2)
-    if (args.wait or close) and status == "working":
+    # A keep run waits out a permission or input prompt too, for up to 12 hours, so its outcome
+    # line is the agent's and not "blocked".
+    if (args.wait or close or keep) and status in ("working", "blocked" if keep else "working"):
+        give_up = time.monotonic() + KEEP_BLOCKED_POLLS * POLL
         while True:
             state = hc("wait", addr, "--timeout", "600", check=False)
-            status = state.get("status") or status
-            if state.get("reason") != "timeout" and status != "working":
-                break
+            if not state:  # the session is gone, so hc wait can't answer
+                info = hc("get", addr, check=False)
+                status = (info.get("status") or {}).get("state") if info.get("state") == "live" else "ended"
+            else:
+                status = state.get("status") or status
+            if status == "working" or state.get("reason") == "timeout":
+                continue
+            if keep and status == "blocked" and time.monotonic() < give_up:
+                time.sleep(30 * POLL)
+                continue
+            break
     result = {"session": session, "address": addr, "started": True, "status": status}
-    # A close_when_done run that stopped, or any run whose session went to error, gets an
+    # A close_when_done or keep run that stopped, or any run whose session went to error, gets an
     # outcome even when the agent never wrote one, so runs.jsonl and the .outcome file say why.
-    if close or status == "error":
+    # A keep run's session stays open for Parker either way.
+    if close or keep or status == "error":
         turn = hc("get", addr, check=False).get("turn", info.get("turn"))
         line = ensure_outcome(outcome, status, turn, time.time() - started_at)
         result["closed"], result["outcome"] = close_if_ok(addr, outcome) if close else (False, line)
@@ -475,7 +499,7 @@ def outcome_file(name):
 
 def took(seconds):
     seconds = int(seconds)
-    return f"{seconds}s" if seconds < 120 else f"{seconds // 60}m"
+    return f"{seconds}s" if seconds < 120 else f"{seconds // 60}m" if seconds < 7200 else f"{seconds // 3600}h"
 
 
 def ensure_outcome(outcome, status, turn, seconds):
@@ -556,9 +580,9 @@ def is_start(r):
     return bool(r.get("session")) and not any(k in r for k in ("status", "start", "skipped"))
 
 
-def last_runs():
+def last_runs(lines=None):
     """The last line per job that names a session. A skip has none, so the last started run stays."""
-    return {r["job"]: r for r in run_lines() if r.get("session")}
+    return {r["job"]: r for r in (run_lines() if lines is None else lines) if r.get("session")}
 
 
 # ---- hooks ----------------------------------------------------------------
@@ -843,12 +867,33 @@ def scheduler():
 
 # ---- status ---------------------------------------------------------------
 
-def job_status(job, last):
+def last_outcome(name, lines):
+    """{"text", "ts", "session"} for the job's latest outcome, or None. That is the last completion
+    line, unless the agent wrote its .outcome file after it (a keep session Parker answered later,
+    or a run whose runner stopped before recording one)."""
+    done = next((r for r in reversed(lines) if r.get("job") == name and r.get("status") and r.get("outcome")), None)
+    out = {"text": done["outcome"], "ts": int(done["ts"] + (done.get("duration") or 0)),
+           "session": done.get("session")} if done else None
+    path = outcome_file(name)
+    try:
+        text = path.read_text().strip().splitlines()[0] if path.exists() else ""
+        written = int(path.stat().st_mtime)
+    except (OSError, IndexError):
+        return out
+    started = next((r for r in reversed(lines) if r.get("job") == name and is_start(r)), None)
+    # The runner removes the file when a run starts, so a file there belongs to the latest run.
+    if text and (not out or (written > out["ts"] and text != out["text"])):
+        return {"text": text, "ts": written, "session": started.get("session") if started else None}
+    return out
+
+
+def job_status(job, last, lines=()):
     sched = job.get("schedule")
     loaded = scheduler().loaded(job["name"], "job")
     row = {"name": job["name"], "error": None, "agent": job["agent"], "repo": job["repo"],
            "times": times_of(sched) if sched else [], "weekdays": (sched or {}).get("weekdays") or [],
-           "next": next_run(sched) if sched else None, "loaded": loaded, "last": None}
+           "next": next_run(sched) if sched else None, "loaded": loaded, "last": None,
+           "keep": job.get("outcome") == "keep", "outcome": last_outcome(job["name"], lines)}
     run_ = last.get(job["name"])
     if run_:
         info = hc("get", run_["session"], check=False)
@@ -864,13 +909,15 @@ def broken_row(item):
     row = {"name": item["name"], "error": item["error"], "loaded": scheduler().loaded(item["name"], item["kind"])}
     if item["kind"] == "hook":
         return row | {"title": item["name"].replace("-", " ").capitalize(), "interval": 0, "last_check": None, "last_trigger": None}
-    return row | {"agent": "", "repo": "", "times": [], "weekdays": [], "next": None, "last": None}
+    return row | {"agent": "", "repo": "", "times": [], "weekdays": [], "next": None, "last": None,
+                  "keep": False, "outcome": None}
 
 
 def status():
-    last = last_runs()
+    lines = run_lines()
+    last = last_runs(lines)
     items = all_items()
-    jobs = [broken_row(i) if "error" in i else job_status(i, last) for i in items if i["kind"] == "job"]
+    jobs = [broken_row(i) if "error" in i else job_status(i, last, lines) for i in items if i["kind"] == "job"]
     hooks = [broken_row(i) if "error" in i else hook_status(i) for i in items if i["kind"] == "hook"]
     print(json.dumps({"ok": True, "machine": machine.name(), "paused": paused(), "clock": stale_clock(),
                       "jobs": jobs, "hooks": hooks}))
