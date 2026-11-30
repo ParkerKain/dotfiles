@@ -27,6 +27,9 @@ def need_tomllib():
     """Re-run the calling script under a Python that has tomllib, or exit with a reason."""
     if tomllib is not None:
         return
+    # Under `python -m ...` argv[0] is not a script, so a re-exec cannot work.
+    if not os.path.isfile(sys.argv[0]):
+        sys.exit("needs Python 3.11 or newer for tomllib; run with /opt/homebrew/bin/python3")
     for py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
         if os.path.exists(py) and os.path.realpath(sys.executable) != os.path.realpath(py):
             os.execv(py, [py, *sys.argv])
