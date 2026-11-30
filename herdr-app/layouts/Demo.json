@@ -45,8 +45,9 @@
                   },
                   "focus": {
                     "width": 1,
-                    "color": "accent"
+                    "color": "#e6eaea59"
                   },
+                  "veil": 0.45,
                   "radius": 10,
                   "gap": 8,
                   "lone": true
@@ -93,7 +94,7 @@
               "focus": {
                 "border": {
                   "width": 1,
-                  "color": "accent"
+                  "color": "#e6eaea59"
                 }
               }
             }

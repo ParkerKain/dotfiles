@@ -258,7 +258,11 @@ export default class PaneHeader extends View {
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
-    const bottom = paneFrame(layout())?.header?.position === "bottom";
+    const frame = paneFrame(layout());
+    const bottom = frame?.header?.position === "bottom";
+    // Herdr doesn't clip a header to its frame, so the row rounds itself to the frame's inner
+    // corner (radius minus border). Every Parker layout keeps border and focus widths equal.
+    const corner = Math.max(0, (Number(frame?.radius) || 0) - (Number(frame?.border?.width) || 0));
     const dark = solid(t.chrome);
     const width = this.width();
     const row = h_flex()
@@ -268,6 +272,8 @@ export default class PaneHeader extends View {
       .gap(8)
       .items_center()
       .bg(this.open ? dark : t.background)
+      .when(corner > 0 && !bottom, el => el.rounded_t(corner))
+      .when(corner > 0 && bottom, el => el.rounded_b(corner))
       .when(bottom, el => el.border_t(1))
       .when(!bottom, el => el.border_b(1))
       // While asking, the header and the panel are one dark surface with no line between them.
