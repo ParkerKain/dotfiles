@@ -16,6 +16,7 @@ What it does, from herdr-app/machines/<machine>.toml:
 - mods: links each listed mod, and removes links to dotfiles mods the machine no longer lists.
 - ~/.local/bin/job: links the job engine, then rewrites the schedules of jobs and hooks
   that are turned on, so they point at the current engine.
+- ~/.local/bin/kit-doctor: links the read-only setup check, beside job.
 
 Run it from ~/dotfiles, not a worktree: the links point at the checkout it runs from.
 Existing files it replaces are moved to ~/.local/state/herdr-link/backups/.
@@ -149,6 +150,9 @@ class Linker:
             if dest.is_symlink() and dest.name not in wanted and points_into(dest, HERE / "mods"):
                 self.unlink(dest, f"not listed for {self.m['name']}")
 
+    def doctor(self):
+        self.link(HERE / "kit-doctor", self.bin / "kit-doctor")
+
     def engine(self):
         self.link(HERE / "jobs/job", self.bin / "job")
         if not (self.bin / "job").exists() and self.check:
@@ -173,7 +177,7 @@ class Linker:
             sys.exit(f"link: job refresh failed (exit {out.returncode}); the schedules named above kept their old version")
 
     def run(self):
-        for step in (self.machine_name, self.keys, self.settings, self.layouts, self.themes, self.mods, self.engine):
+        for step in (self.machine_name, self.keys, self.settings, self.layouts, self.themes, self.mods, self.doctor, self.engine):
             step()
         return self.changes
 

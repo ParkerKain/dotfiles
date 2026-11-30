@@ -104,6 +104,7 @@ class LinkTest(unittest.TestCase):
         self.assertFalse({"music", "demo-mode", "run-once"} & mods)
         self.assertTrue((self.herdr / "themes/rose-pine-moon.json").is_symlink())
         self.assertEqual(Path(os.readlink(self.bin / "job")), ROOT / "jobs/job")
+        self.assertEqual(Path(os.readlink(self.bin / "kit-doctor")), ROOT / "kit-doctor")
         self.assertEqual((self.tmp / ".config/parker/machine").read_text(), "omarchy\n")  # herdr-home's sibling
 
     def test_a_second_run_changes_nothing(self):

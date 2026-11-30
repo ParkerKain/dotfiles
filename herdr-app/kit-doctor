@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""kit-doctor: read-only health checks for Parker's agent setup on this machine.
+
+  kit-doctor                 one line per check that isn't ok, with its fix, then "n ok, n warn, n fail"
+  kit-doctor --json          one JSON object with every result
+  kit-doctor --offline       skip the steps that reach origin (checkouts falls back to local refs)
+  kit-doctor --no-tests      skip each repo's test entry point
+  kit-doctor --only CHECK    run only these checks (repeatable)
+
+The machine manifest (herdr-app/machines/<machine>.toml, [doctor]) names the checkouts and the checks
+that apply, so Omarchy checks dotfiles and Parker Core while the Mac adds the kit. Exit 1 on any fail.
+Nothing here writes into a repo or changes the setup: every fix is printed for Parker or an agent to run.
+
+Checks (fail means drift that changes what agents do, warn means cleanup):
+  tests          fail  each repo's test entry point passes
+  plugin-fresh   fail  every installed copy of Parker Work and Parker Core matches its source folder
+  links          fail  every link in the kit's scripts/links.txt (made by link.sh) points at its target
+  hook-targets   fail  the program every hook in Claude Code and Codex runs exists
+  hooks-live     warn  no hook serves only tmux or the old Herdr terminal app while neither runs
+  skills         fail  every SKILL.md names its folder, and paths in skills and job prompts exist
+  vendored       fail  every copy of a dotfiles herdr-app/lib helper equals its source
+  modes          warn  nothing under the prep and voice stores is group or world readable
+  feedback       warn  every edited draft has a classified event
+  mod-links      fail  herdr-app/link.py --check finds nothing to change
+  worktrees      warn  no worktree without a live session is merged or older than 14 days
+  checkouts      fail on another branch, warn when ahead of, behind or diverged from origin
+  tracking-refs  warn  no remote-tracking ref whose branch origin deleted
+"""
+import argparse
+import filecmp
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import machine  # noqa: E402
+
+FAIL_CHECKS = {"tests", "plugin-fresh", "links", "hook-targets", "skills", "vendored", "mod-links"}
+ALL_CHECKS = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
+              "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs"]
+# Each repo's test entry point, relative to the repo.
+TESTS = {"kit": "scripts/test", "dotfiles": "herdr-app/test/run"}
+# role: (plugin, marketplace, folder in the repo)
+PLUGINS = {"kit": ("parker-work", "parker-kit", "plugins/parker-work"),
+           "core": ("parker-core", "parker-personal", "plugins/parker-core")}
+# Files a tool writes into installed copies or mod folders, never part of the source.
+TOOL_FILES = {"gpui-kit.d.ts", "jsconfig.json", "__pycache__", ".DS_Store"}
+# Commands that run the program named after them.
+INTERPRETERS = {"bash", "sh", "zsh", "python", "python3", "node", "uv", "uvx", "env"}
+STALE_DAYS = 14
+
+
+class Ctx:
+    def __init__(self, home, repos, offline=False, no_tests=False, name="?"):
+        self.home = Path(home)
+        self.repos = {role: Path(os.path.expanduser(str(p))) for role, p in repos.items()}
+        self.offline = offline
+        self.no_tests = no_tests
+        self.name = name
+        self.results = []
+
+    def add(self, check, status, subject, detail="", fix=""):
+        self.results.append({"check": check, "status": status, "subject": subject, "detail": detail, "fix": fix})
+
+    def bad(self, check, subject, detail, fix=""):
+        self.add(check, "fail" if check in FAIL_CHECKS else "warn", subject, detail, fix)
+
+    def repo(self, role):
+        p = self.repos.get(role)
+        return p if p and (p / ".git").exists() else None
+
+
+def run(args, cwd=None, timeout=60, shell=False, env=None):
+    """(exit code, stdout + stderr). A missing program or a timeout is a non-zero exit, never a raise."""
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout, shell=shell, env=env)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired:
+        return 124, f"timed out after {timeout}s"
+    except OSError as e:
+        return 127, str(e)
+
+
+def git(repo, *args, timeout=30):
+    code, out = run(["git", "-C", str(repo), *args], timeout=timeout)
+    return out.strip() if code == 0 else None
+
+
+def short(items, n=4):
+    items = list(items)
+    return ", ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
+
+
+# ---------- checks ----------
+
+def check_tests(ctx):
+    if ctx.no_tests:
+        return
+    for role, cmd in TESTS.items():
+        repo = ctx.repo(role)
+        if not repo:
+            continue
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        code, out = run(str(repo / cmd), cwd=repo, timeout=900, shell=True, env=env)
+        steps = [line for line in out.splitlines() if re.match(r"(PASS|FAIL) ", line)]
+        failed = [line.split(",")[0].split(" (")[0][5:] for line in steps if line.startswith("FAIL ")]
+        if code == 0:
+            ctx.add("tests", "ok", repo.name, f"{len(steps)} steps pass")
+        else:
+            detail = f"failed: {short(failed)}" if failed else (out.strip().splitlines() or ["no output"])[-1]
+            ctx.bad("tests", repo.name, detail, f"{repo / cmd}")
+
+
+def tree_diff(a, b):
+    """Relative paths that differ between two folders, ignoring files tools write into copies."""
+    out = []
+    def walk(rel):
+        cmp = filecmp.dircmp(a / rel, b / rel, ignore=list(TOOL_FILES))
+        out.extend(str(rel / n) for n in cmp.left_only + cmp.right_only)
+        _, mismatch, errors = filecmp.cmpfiles(a / rel, b / rel, cmp.common_files, shallow=False)
+        out.extend(str(rel / n) for n in mismatch + errors)
+        for d in cmp.common_dirs:
+            walk(rel / d)
+    walk(Path("."))
+    return sorted(p.removeprefix("./") for p in out)
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def check_plugin_fresh(ctx):
+    kit = ctx.repo("kit")
+    for role, (name, market, rel) in PLUGINS.items():
+        repo = ctx.repo(role)
+        if not repo:
+            continue
+        src = repo / rel
+        version = (read_json(src / "plugin.json") or {}).get("version")
+        key = f"{name}@{market}"
+        fix = f"{kit}/scripts/install-work-plugins.sh" if kit else f"codex plugin add {key}"
+        # Codex copies the plugin into a cache folder per version.
+        cache = ctx.home / ".codex/plugins/cache" / market / name
+        if cache.is_dir():
+            copy = cache / str(version)
+            if not copy.is_dir():
+                have = sorted(p.name for p in cache.iterdir() if p.is_dir())
+                ctx.bad("plugin-fresh", f"{name} in Codex", f"no copy of {version} (has {short(have)})", fix)
+            else:
+                diff = tree_diff(copy, src)
+                if diff:
+                    ctx.bad("plugin-fresh", f"{name} in Codex", f"{len(diff)} files differ from {src}: {short(diff)}", fix)
+                else:
+                    ctx.add("plugin-fresh", "ok", f"{name} in Codex", f"matches {version}")
+        # Claude Code reads a plugin from a directory marketplace in place, so only other sources copy.
+        installed = ((read_json(ctx.home / ".claude/plugins/installed_plugins.json") or {}).get("plugins") or {}).get(key)
+        if not installed:
+            continue
+        source = ((read_json(ctx.home / ".claude/plugins/known_marketplaces.json") or {}).get(market) or {}).get("source") or {}
+        if source.get("source") == "directory":
+            ctx.add("plugin-fresh", "ok", f"{name} in Claude Code", "read in place from its marketplace folder")
+            continue
+        path = Path(installed[0].get("installPath", ""))
+        diff = tree_diff(path, src) if path.is_dir() else ["(copy missing)"]
+        if diff:
+            ctx.bad("plugin-fresh", f"{name} in Claude Code", f"{len(diff)} files differ from {src}: {short(diff)}", fix)
+        else:
+            ctx.add("plugin-fresh", "ok", f"{name} in Claude Code", "matches its source")
+
+
+def kit_links(kit, home):
+    """(link, target) for each row of the kit's scripts/links.txt."""
+    rows = []
+    for line in (kit / "scripts/links.txt").read_text().splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) >= 2:
+            rows.append((home / parts[1], kit / parts[0]))
+    return rows
+
+
+def check_links(ctx):
+    kit, core = ctx.repo("kit"), ctx.repo("core")
+    if not kit:
+        return
+    rows = [(link, target, f"{kit}/scripts/link.sh") for link, target in kit_links(kit, ctx.home)]
+    if core:  # made by install-work-plugins.sh, which link.sh runs
+        plugin = core / "plugins/parker-core"
+        for link, target in ((ctx.home / ".config/parker-agent-kit/core", plugin),
+                             (ctx.home / ".local/bin/voice-scan", plugin / "skills/writing/scripts/voice-scan.sh")):
+            rows.append((link, target, f"{kit}/scripts/install-work-plugins.sh"))
+    bad = 0
+    for link, target, fix in rows:
+        subject = str(link).replace(str(ctx.home), "~", 1)
+        if not link.is_symlink():
+            problem = "missing" if not link.exists() else "is a file, not a link"
+        elif os.path.realpath(link) != os.path.realpath(target):
+            problem = f"points at {os.readlink(link)}, not {target}"
+        elif not target.exists():
+            problem = f"target {target} is missing"
+        else:
+            continue
+        bad += 1
+        ctx.bad("links", subject, problem, fix)
+    if not bad:
+        ctx.add("links", "ok", "kit links", f"{len(rows)} links resolve")
+
+
+def hook_commands(home):
+    """(settings file, command) for every command hook in Claude Code and Codex."""
+    out = []
+    for path in (home / ".claude/settings.json", home / ".claude/settings.local.json", home / ".codex/hooks.json"):
+        data = read_json(path) or {}
+        for groups in (data.get("hooks") or {}).values():
+            for group in groups if isinstance(groups, list) else []:
+                for hook in group.get("hooks", []) if isinstance(group, dict) else []:
+                    if hook.get("type", "command") == "command" and hook.get("command"):
+                        out.append((path, hook["command"]))
+    return out
+
+
+def hook_program(command, home):
+    """The program a hook command runs, and whether it must be executable (False when an interpreter runs it)."""
+    expanded = command.replace("$HOME", str(home)).replace("${HOME}", str(home))
+    try:
+        words = shlex.split(expanded, comments=True)
+    except ValueError:
+        words = expanded.split()
+    words = [w for w in words if not re.match(r"^\w+=", w)] or [""]
+    first = os.path.expanduser(words[0]) if words[0].startswith("~") else words[0]
+    if Path(first).name in INTERPRETERS:
+        script = next((w for w in words[1:] if not w.startswith("-") and "/" in w), None)
+        if script:
+            return script, False
+    return first, True
+
+
+def check_hook_targets(ctx):
+    path_dirs = os.environ.get("PATH", "").split(os.pathsep) + [str(ctx.home / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+    search = os.pathsep.join(path_dirs)
+    missing = {}
+    hooks = hook_commands(ctx.home)
+    for settings, command in hooks:
+        program, executable = hook_program(command, ctx.home)
+        if "/" in program:
+            p = Path(program)
+            ok = p.is_file() and (not executable or os.access(p, os.X_OK))
+        else:
+            ok = bool(shutil.which(program, path=search))
+        if not ok:
+            missing.setdefault(program, set()).add(str(settings).replace(str(ctx.home), "~", 1))
+    for program, files in sorted(missing.items()):
+        ctx.bad("hook-targets", program, f"not found or not executable, run by hooks in {short(sorted(files))}",
+                "reinstall it, or remove those hooks")
+    if not missing:
+        ctx.add("hook-targets", "ok", "hooks", f"{len(hooks)} hook commands resolve")
+
+
+def running(name):
+    return run(["pgrep", "-x", name], timeout=10)[0] == 0
+
+
+def tmux_running():
+    return shutil.which("tmux") is not None and run(["tmux", "ls"], timeout=10)[0] == 0
+
+
+def check_hooks_live(ctx):
+    hooks = hook_commands(ctx.home)
+    for match, label, alive in (("claude-state", "tmux", tmux_running),
+                                ("herdr-agent-state.sh", "the old Herdr terminal app", lambda: running("herdr"))):
+        files = sorted({str(f).replace(str(ctx.home), "~", 1) for f, c in hooks if match in c})
+        if not files:
+            continue
+        count = sum(1 for _, c in hooks if match in c)
+        if alive():
+            ctx.add("hooks-live", "ok", match, f"{label} is running")
+        else:
+            ctx.bad("hooks-live", match, f"{count} hooks in {short(files)} serve {label}, which is not running",
+                    f"remove the {match} hooks from {short(files)} (and their [[hooks.shared]] entry in the kit's parity.toml)")
+
+
+def frontmatter(text):
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    return dict(re.findall(r"^(\w[\w-]*):\s*(.*)$", m.group(1), re.M)) if m else None
+
+
+PATH_TOKEN = re.compile(r"`([^`\s]+)`")
+RELATIVE_TOPS = ("tools/", "scripts/", "jobs/", "hooks/", "plugins/", "context/", "herdr-mods/", "herdr-app/",
+                 "references/", "assets/", "templates/", "docs/", "./", "../")
+
+
+def named_paths(text):
+    for m in PATH_TOKEN.finditer(text):
+        token = m.group(1).rstrip(".,:;)")
+        if "/" in token and not re.search(r"[<>{}*$|\[\]]|YYYY|://|\.\.\.$|^-", token):
+            yield token
+
+
+def path_exists(token, doc, repos, home):
+    """True or False for a path a prompt names, or None when it isn't a path this machine can check."""
+    if token.startswith("~/"):
+        p = home / token[2:]
+        # Only check paths into a folder this machine has (2+ levels under home), so a path that
+        # belongs to the other machine (~/Projects/... on the Mac) isn't reported.
+        anc = p
+        while not anc.exists() and anc != home:
+            anc = anc.parent
+        if anc == home or len(anc.relative_to(home).parts) < 2:
+            return None
+        return p.exists()
+    if token.startswith(RELATIVE_TOPS):
+        bases = [doc.parent] + [r for r in repos if r]
+        return any((b / token).exists() for b in bases)
+    return None
+
+
+def check_skills(ctx):
+    repos = [ctx.repo(r) for r in ("kit", "core", "dotfiles")]
+    docs, problems = [], 0
+    for repo in filter(None, repos):
+        for skill in sorted(repo.glob("plugins/*/skills/*/")):
+            md = skill / "SKILL.md"
+            subject = f"{repo.name}/{skill.relative_to(repo)}"
+            if not md.exists():
+                problems += 1
+                ctx.bad("skills", subject, "has no SKILL.md", "add one, or remove the folder")
+                continue
+            meta = frontmatter(md.read_text()) or {}
+            if meta.get("name") != skill.name or not meta.get("description"):
+                problems += 1
+                ctx.bad("skills", subject, f"frontmatter name is {meta.get('name')!r} and description is "
+                        f"{'set' if meta.get('description') else 'missing'}", f"set name: {skill.name} and a description in {md}")
+            docs.append(md)
+        docs += sorted(repo.glob("jobs/defs/*.md"))
+    for doc in docs:
+        missing = [t for t in dict.fromkeys(named_paths(doc.read_text()))
+                   if path_exists(t, doc, repos, ctx.home) is False]
+        if missing:
+            problems += 1
+            ctx.bad("skills", str(doc).replace(str(ctx.home), "~", 1), f"names paths that don't exist: {short(missing)}",
+                    "update the paths in that file")
+    if not problems:
+        ctx.add("skills", "ok", "skills and job prompts", f"{len(docs)} files check out")
+
+
+def check_vendored(ctx):
+    dotfiles, kit = ctx.repo("dotfiles"), ctx.repo("kit")
+    if not dotfiles:
+        return
+    lib = dotfiles / "herdr-app/lib"
+    folders = [dotfiles / "herdr-app/mods"] + ([kit / "herdr-mods"] if kit else [])
+    copies = 0
+    for src in sorted(lib.glob("*.js")):
+        for folder in folders:
+            for copy in sorted(folder.rglob(src.name)):
+                copies += 1
+                if copy.read_bytes() != src.read_bytes():
+                    ctx.bad("vendored", str(copy).replace(str(ctx.home), "~", 1), f"differs from {src}", f"cp {src} {copy}")
+    if not any(r["check"] == "vendored" for r in ctx.results):
+        ctx.add("vendored", "ok", "herdr-app/lib copies", f"{copies} copies match")
+
+
+def check_modes(ctx):
+    for name in ("parker-prep", "parker-voice"):
+        store = ctx.home / ".local/share" / name
+        if not store.is_dir():
+            continue
+        exposed = []
+        for root, dirs, files in os.walk(store):
+            for n in dirs + files:
+                p = Path(root) / n
+                if not p.is_symlink() and p.lstat().st_mode & 0o077:
+                    exposed.append(str(p.relative_to(store)))
+        if exposed:
+            ctx.bad("modes", f"~/.local/share/{name}", f"{len(exposed)} entries are group or world readable: {short(exposed, 3)}",
+                    f"chmod -R go-rwx ~/.local/share/{name}")
+        else:
+            ctx.add("modes", "ok", f"~/.local/share/{name}", "private")
+
+
+def check_feedback(ctx):
+    log = ctx.home / ".local/share/parker-voice/edits.jsonl"
+    if not log.exists():
+        return
+    edited, changed, classified = set(), set(), set()
+    for line in log.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("event") == "edited":
+            edited.add(e.get("id"))
+            if e.get("changed_lines") or e.get("comments"):
+                changed.add(e.get("id"))
+        elif e.get("event") == "classified":
+            classified.add(e.get("id"))
+    left = edited - classified
+    if left:
+        ctx.bad("feedback", "voice edits", f"{len(left)} edited drafts have no classified event, "
+                f"{len(left & changed)} of them with edits or comments", "the weekly voice review classifies them")
+    else:
+        ctx.add("feedback", "ok", "voice edits", f"all {len(edited)} edited drafts are classified")
+
+
+def check_mod_links(ctx):
+    dotfiles = ctx.repo("dotfiles")
+    if not dotfiles:
+        return
+    code, out = run([sys.executable, str(dotfiles / "herdr-app/link.py"), "--check"], cwd=dotfiles, timeout=120)
+    if code == 0:
+        ctx.add("mod-links", "ok", "herdr-app/link.py --check", "everything matches")
+    else:
+        changes = [line for line in out.splitlines() if line.startswith(("would ", "stale "))] or out.strip().splitlines()[-1:]
+        ctx.bad("mod-links", "herdr-app/link.py --check", short(changes, 3), f"cd {dotfiles} && python3 herdr-app/link.py")
+
+
+def check_worktrees(ctx):
+    kit = ctx.repo("kit")
+    if not kit:
+        return
+    args = [sys.executable, str(kit / "tools/worktrees/agent-wt"), "status", "--json"] + (["--offline"] if ctx.offline else [])
+    code, out = run(args, timeout=300)
+    try:
+        rows = json.loads(out) if code == 0 else None
+    except ValueError:
+        rows = None
+    if rows is None:
+        ctx.bad("worktrees", "agent-wt status --json", (out.strip().splitlines() or ["no output"])[-1])
+        return
+    now, stale = time.time(), 0
+    for w in rows:
+        if w.get("sessions"):
+            continue
+        age = (now - w["last_commit"]) / 86400 if w.get("last_commit") else None
+        if w.get("merged"):
+            why, fix = "merged", f"agent-wt done {w['path']}"
+        elif age is not None and age > STALE_DAYS:
+            why, fix = f"last commit {int(age)} days ago", f"check it, then agent-wt done {w['path']} --force"
+        else:
+            continue
+        stale += 1
+        extra = ", uncommitted changes" if w.get("dirty") else ""
+        ctx.bad("worktrees", w["path"].replace(str(ctx.home), "~", 1), f"no live session, {why}{extra}", fix)
+    if not stale:
+        ctx.add("worktrees", "ok", "worktrees", f"{len(rows)} worktrees, none stale")
+
+
+def default_branch(repo):
+    ref = git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    return ref.split("/", 1)[1] if ref else "main"
+
+
+def check_checkouts(ctx):
+    for role, path in ctx.repos.items():
+        repo = ctx.repo(role)
+        if not repo:
+            ctx.add("checkouts", "fail", str(path), "no git checkout here",
+                    f"clone it, or fix [doctor] repos.{role} in herdr-app/machines/{ctx.name}.toml")
+            continue
+        base, branch = default_branch(repo), git(repo, "branch", "--show-current")
+        if branch != base:
+            ctx.add("checkouts", "fail", repo.name, f"main checkout is on {branch or 'a detached HEAD'}, not {base}",
+                    f"ask the session using it, then git -C {repo} switch {base}")
+            continue
+        notes, fixes = [], []
+        if git(repo, "status", "--porcelain", "--untracked-files=no"):
+            notes.append("uncommitted changes to tracked files")
+        head = git(repo, "rev-parse", "HEAD")
+        if ctx.offline:
+            remote = git(repo, "rev-parse", "--verify", "--quiet", f"origin/{base}")
+        else:
+            out = git(repo, "ls-remote", "origin", f"refs/heads/{base}", timeout=30)
+            remote = out.split()[0] if out else None
+            if out is None:
+                notes.append("origin unreachable")
+        if remote and remote != head:
+            known = git(repo, "cat-file", "-e", f"{remote}^{{commit}}") is not None
+            ahead = git(repo, "rev-list", "--count", f"{remote}..HEAD") if known else None
+            behind = git(repo, "rev-list", "--count", f"HEAD..{remote}") if known else None
+            if ahead and ahead != "0":
+                notes.append(f"{ahead} commits not pushed")
+                fixes.append(f"git -C {repo} push")
+            if not known or (behind and behind != "0"):
+                notes.append("origin has commits this checkout lacks")
+                fixes.append(f"git -C {repo} pull --ff-only")
+        if notes:
+            ctx.add("checkouts", "warn", repo.name, "; ".join(notes), " and ".join(fixes) or "look at it with git status")
+        else:
+            ctx.add("checkouts", "ok", repo.name, f"on {base}, level with origin")
+
+
+def check_tracking_refs(ctx):
+    if ctx.offline:
+        return
+    for role in ctx.repos:
+        repo = ctx.repo(role)
+        if not repo:
+            continue
+        code, out = run(["git", "-C", str(repo), "remote", "prune", "--dry-run", "origin"], timeout=30)
+        stale = re.findall(r"\[would prune\]\s+(\S+)", out)
+        if code != 0:
+            ctx.add("tracking-refs", "warn", repo.name, "could not reach origin", "")
+        elif stale:
+            ctx.bad("tracking-refs", repo.name, f"{len(stale)} refs to deleted branches: {short(stale)}",
+                    f"git -C {repo} remote prune origin")
+        else:
+            ctx.add("tracking-refs", "ok", repo.name, "no stale refs")
+
+
+CHECKS = {
+    "tests": check_tests, "plugin-fresh": check_plugin_fresh, "links": check_links,
+    "hook-targets": check_hook_targets, "hooks-live": check_hooks_live, "skills": check_skills,
+    "vendored": check_vendored, "modes": check_modes, "feedback": check_feedback,
+    "mod-links": check_mod_links, "worktrees": check_worktrees, "checkouts": check_checkouts,
+    "tracking-refs": check_tracking_refs,
+}
+
+
+def doctor(ctx, checks):
+    for name in checks:
+        try:
+            CHECKS[name](ctx)
+        except Exception as e:  # noqa: BLE001 - one broken check must not hide the others
+            ctx.add(name, "fail", "kit-doctor", f"check crashed: {type(e).__name__}: {e}", "fix kit-doctor")
+    summary = {s: sum(r["status"] == s for r in ctx.results) for s in ("ok", "warn", "fail")}
+    return summary
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--json", action="store_true", help="print one JSON object")
+    p.add_argument("--offline", action="store_true", help="skip steps that reach origin")
+    p.add_argument("--no-tests", action="store_true", help="skip each repo's test entry point")
+    p.add_argument("--only", action="append", choices=ALL_CHECKS, metavar="CHECK", help="run only this check")
+    p.add_argument("--machine", help="check as this machine instead of detecting it")
+    a = p.parse_args(argv)
+    m = machine.manifest(a.machine)
+    doc = m.get("doctor") or {}
+    checks = [c for c in doc.get("checks", ALL_CHECKS) if not a.only or c in a.only]
+    unknown = [c for c in checks if c not in CHECKS]
+    if unknown:
+        sys.exit(f"kit-doctor: unknown checks in machines/{m['name']}.toml: {', '.join(unknown)}")
+    ctx = Ctx(Path.home(), doc.get("repos") or {"dotfiles": HERE.parent}, a.offline, a.no_tests, m["name"])
+    started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    summary = doctor(ctx, checks)
+    if a.json:
+        print(json.dumps({"machine": m["name"], "started": started, "offline": a.offline, "checks": checks,
+                          "results": ctx.results, "summary": summary}, indent=2))
+    else:
+        for r in ctx.results:
+            if r["status"] != "ok":
+                fix = f" -> {r['fix']}" if r["fix"] else ""
+                print(f"{r['status'].upper():4}  {r['check']}  {r['subject']}: {r['detail']}{fix}")
+        print(f"{summary['ok']} ok, {summary['warn']} warn, {summary['fail']} fail")
+    return 1 if summary["fail"] else 0
+
+
+if __name__ == "__main__":
+    machine.need_tomllib()
+    sys.exit(main())

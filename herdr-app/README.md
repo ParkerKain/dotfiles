@@ -35,6 +35,7 @@ On Omarchy, `./install-omarchy.sh herdr` runs the same thing. Run it from `~/dot
 - Each listed layout links to `layouts/`. When a layout has blocks whose mod the machine lacks (on Omarchy the kit's side panels, the day strip, the glances and the floating Lock-in), `link.py` writes a copy without them instead, and the tab bar shows only the panels the layout has. A missing pane header mod falls back to Herdr's `pane`, and a missing toast mod to Herdr's own toast.
 - Each listed mod links to `mods/<mod>`. Links to dotfiles mods a machine no longer lists are removed.
 - `~/.local/bin/job` links to the job engine, and every job or hook that's turned on gets its schedule rewritten to run it.
+- `~/.local/bin/kit-doctor` links to `kit-doctor`.
 
 Herdr picks up a relinked mod right away, because `link.py` replaces links by rename. After editing a mod's files behind an existing link, re-create its link the same way: `cd ~/.config/herdr-app/mods && ln -s "$(readlink <mod>)" .<mod>.tmp && mv -h .<mod>.tmp <mod>` (`mv -T` on Linux).
 
@@ -51,6 +52,19 @@ Herdr picks up a relinked mod right away, because `link.py` replaces links by re
 - launchd reads the time zone once, at boot. If the Mac's zone changes later (Location Services when traveling), scheduled jobs fire on the old zone's clock until a restart, and reinstalling the plists doesn't help. `job status`, `job list`, `job install` and the Jobs panel warn when that has happened.
 
 Run `job --help` for every command.
+
+## kit-doctor
+
+`kit-doctor` is one read-only check of the agent setup on this machine. It runs each repo's test entry point (`scripts/test` in the kit, `herdr-app/test/run` here), then checks for drift: installed plugin copies against their source, the kit's links (`scripts/links.txt`), the programs hooks run, skill frontmatter and the paths skills and job prompts name, vendored copies of `lib/` files, `link.py --check`, the prep and voice store modes, unclassified voice edits, stale worktrees, and each checkout against origin. The list of checks, with which fail and which only warn, is at the top of the script.
+
+```sh
+kit-doctor             # one line per check that isn't ok, with its fix, then "n ok, n warn, n fail"
+kit-doctor --json      # one object for the weekly maintenance job
+kit-doctor --offline   # no git ls-remote or prune --dry-run
+kit-doctor --no-tests  # drift checks only, under 5 seconds
+```
+
+`[doctor]` in each machine manifest names the checkouts and the checks that apply, so Omarchy checks dotfiles and Parker Core while the Mac adds the kit. It exits 1 on any fail, and it never writes into a repo or changes the setup. Every fix is printed for you or an agent to run.
 
 ## Files
 

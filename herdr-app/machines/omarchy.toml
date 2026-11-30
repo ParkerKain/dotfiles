@@ -37,3 +37,9 @@ rules = [
   "Herdr UI, launcher, keys, layouts, job engine and machine configuration shared with the work Mac belong in dotfiles. Omarchy-only shell and tmux setup belongs in omarchy-dotfiles. Use the catalog descriptions for other work.",
   "For general work or no identifiable software project, choose Documents. For Tasks Play with no identifiable project, use its default folder instead.",
 ]
+
+[doctor]
+# kit-doctor's checkouts (by role) and the checks that apply here. No kit, voice store or agent-wt on
+# Omarchy, and tmux is in use, so links, hooks-live, modes, feedback and worktrees are Mac-only.
+repos = { dotfiles = "~/dotfiles", core = "~/Projects/parker-plugins" }
+checks = ["tests", "plugin-fresh", "hook-targets", "skills", "vendored", "mod-links", "checkouts", "tracking-refs"]

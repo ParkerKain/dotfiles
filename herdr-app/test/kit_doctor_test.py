@@ -1,0 +1,388 @@
+"""Tests for herdr-app/kit-doctor: each check's pass and fail case against a fixture home and fixture repos.
+
+Nothing here reads the real home or repos: every check gets a Ctx pointing into a temp folder.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+           "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("kit_doctor", str(ROOT / "kit-doctor"))
+    spec = importlib.util.spec_from_loader("kit_doctor", loader)
+    assert spec
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def write(path, text="", mode=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if mode is not None:
+        path.chmod(mode)
+    return path
+
+
+class Base(unittest.TestCase):
+    kd: Any
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kd = load()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(os.path.realpath(self.tmp.name))
+        self.home = self.root / "home"
+        self.home.mkdir()
+        env = mock.patch.dict(os.environ, GIT_ENV)
+        env.start()
+        self.addCleanup(env.stop)
+        self.repos = {}
+
+    def repo(self, role, files=None):
+        path = self.root / role
+        path.mkdir()
+        git(path, "init", "-q", "-b", "main")
+        for rel, text in (files or {}).items():
+            write(path / rel, text)
+        self.repos[role] = path
+        return path
+
+    def ctx(self, **kw):
+        return self.kd.Ctx(self.home, self.repos, **kw)
+
+    def statuses(self, ctx, check):
+        return [(r["status"], r["subject"]) for r in ctx.results if r["check"] == check]
+
+    def run_check(self, check, **kw):
+        ctx = self.ctx(**kw)
+        self.kd.CHECKS[check](ctx)
+        return ctx
+
+
+class TestsCheck(Base):
+    def test_passing_and_failing_entry_points(self):
+        kit = self.repo("kit")
+        write(kit / "scripts/test", "#!/bin/sh\necho 'PASS python (1s)'\necho 'PASS node (1s)'\n", 0o755)
+        dot = self.repo("dotfiles")
+        write(dot / "herdr-app/test/run", "#!/bin/sh\necho 'PASS python (1s)'\necho 'FAIL node (2s), log: /tmp/x'\nexit 1\n", 0o755)
+        ctx = self.run_check("tests")
+        self.assertEqual(self.statuses(ctx, "tests"), [("ok", "kit"), ("fail", "dotfiles")])
+        self.assertEqual(ctx.results[1]["detail"], "failed: node")
+
+    def test_no_tests_skips_them(self):
+        write(self.repo("kit") / "scripts/test", "#!/bin/sh\nexit 1\n", 0o755)
+        self.assertEqual(self.run_check("tests", no_tests=True).results, [])
+
+
+class PluginFreshCheck(Base):
+    def setUp(self):
+        super().setUp()
+        kit = self.repo("kit", {"plugins/parker-work/plugin.json": '{"version": "1.2.3"}',
+                                "plugins/parker-work/skills/a/SKILL.md": "a\n"})
+        self.src = kit / "plugins/parker-work"
+        self.copy = self.home / ".codex/plugins/cache/parker-kit/parker-work/1.2.3"
+        write(self.copy / "plugin.json", '{"version": "1.2.3"}')
+        write(self.copy / "skills/a/SKILL.md", "a\n")
+        write(self.copy / "gpui-kit.d.ts", "written by a tool\n")
+
+    def claude(self, source):
+        write(self.home / ".claude/plugins/installed_plugins.json", json.dumps({"plugins": {
+            "parker-work@parker-kit": [{"installPath": str(self.copy)}]}}))
+        write(self.home / ".claude/plugins/known_marketplaces.json", json.dumps({"parker-kit": {"source": {"source": source}}}))
+
+    def test_matching_copies_pass(self):
+        self.claude("directory")
+        ctx = self.run_check("plugin-fresh")
+        self.assertEqual(self.statuses(ctx, "plugin-fresh"), [("ok", "parker-work in Codex"), ("ok", "parker-work in Claude Code")])
+
+    def test_a_stale_codex_copy_fails_with_the_install_fix(self):
+        write(self.copy / "skills/a/SKILL.md", "old\n")
+        ctx = self.run_check("plugin-fresh")
+        self.assertEqual(self.statuses(ctx, "plugin-fresh"), [("fail", "parker-work in Codex")])
+        self.assertIn("skills/a/SKILL.md", ctx.results[0]["detail"])
+        self.assertTrue(ctx.results[0]["fix"].endswith("scripts/install-work-plugins.sh"))
+
+    def test_a_missing_version_fails(self):
+        write(self.src / "plugin.json", '{"version": "1.2.4"}')
+        ctx = self.run_check("plugin-fresh")
+        self.assertIn("no copy of 1.2.4", ctx.results[0]["detail"])
+
+    def test_a_copied_claude_install_is_compared(self):
+        self.claude("github")
+        write(self.copy / "skills/b/SKILL.md", "extra\n")
+        ctx = self.run_check("plugin-fresh")
+        self.assertEqual(self.statuses(ctx, "plugin-fresh"), [("fail", "parker-work in Codex"), ("fail", "parker-work in Claude Code")])
+
+
+class LinksCheck(Base):
+    def setUp(self):
+        super().setUp()
+        self.kit = self.repo("kit", {"tools/a.py": "", "herdr-mods/m/main.js": "",
+                                     "scripts/links.txt": "# comment\ntools/a.py  .local/bin/a   # the a CLI\n\nherdr-mods/m  .config/mods/m\n"})
+
+    def link(self, rel, target):
+        dest = self.home / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(target)
+
+    def test_every_link_resolving_passes(self):
+        self.link(".local/bin/a", self.kit / "tools/a.py")
+        self.link(".config/mods/m", self.kit / "herdr-mods/m")
+        self.assertEqual(self.statuses(self.run_check("links"), "links"), [("ok", "kit links")])
+
+    def test_missing_and_wrong_links_fail(self):
+        self.link(".config/mods/m", self.root / "elsewhere")
+        ctx = self.run_check("links")
+        self.assertEqual(self.statuses(ctx, "links"), [("fail", "~/.local/bin/a"), ("fail", "~/.config/mods/m")])
+        self.assertEqual(ctx.results[0]["detail"], "missing")
+        self.assertIn("points at", ctx.results[1]["detail"])
+
+    def test_parker_core_links_are_checked_with_the_kit(self):
+        self.link(".local/bin/a", self.kit / "tools/a.py")
+        self.link(".config/mods/m", self.kit / "herdr-mods/m")
+        self.repo("core", {"plugins/parker-core/skills/writing/scripts/voice-scan.sh": ""})
+        ctx = self.run_check("links")
+        self.assertEqual([s for _, s in self.statuses(ctx, "links")], ["~/.config/parker-agent-kit/core", "~/.local/bin/voice-scan"])
+
+
+class HookChecks(Base):
+    def hooks(self, *commands, path=".claude/settings.json"):
+        write(self.home / path, json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": c} for c in commands]}]}}))
+
+    def test_hook_programs_that_exist_pass(self):
+        write(self.home / "bin/good", "", 0o755)
+        write(self.home / "bin/script.sh", "")  # run by bash, so it need not be executable
+        write(self.home / ".local/bin/on-path", "", 0o755)
+        self.hooks('"$HOME/bin/good" claude Stop', "bash '$HOME/bin/script.sh' session", "on-path # kit:x", "X=1 on-path")
+        self.assertEqual(self.statuses(self.run_check("hook-targets"), "hook-targets"), [("ok", "hooks")])
+
+    def test_missing_or_not_executable_programs_fail(self):
+        write(self.home / "bin/plain", "")
+        self.hooks('"$HOME/bin/gone" claude', "$HOME/bin/plain", "no-such-program-kd # tag")
+        self.hooks("bash /no/such/script.sh", path=".codex/hooks.json")
+        ctx = self.run_check("hook-targets")
+        subjects = [s for _, s in self.statuses(ctx, "hook-targets")]
+        self.assertEqual(sorted(subjects), sorted([str(self.home / "bin/gone"), str(self.home / "bin/plain"),
+                                                   "no-such-program-kd", "/no/such/script.sh"]))
+        self.assertTrue(all(r["status"] == "fail" for r in ctx.results))
+
+    def test_hooks_live_warns_only_while_their_app_is_down(self):
+        self.hooks('"$HOME/.tmux/scripts/claude-state" claude Stop', "bash '$HOME/.claude/hooks/herdr-agent-state.sh' session")
+        with mock.patch.object(self.kd, "tmux_running", lambda: False), mock.patch.object(self.kd, "running", lambda name: True):
+            ctx = self.run_check("hooks-live")
+        self.assertEqual(self.statuses(ctx, "hooks-live"), [("warn", "claude-state"), ("ok", "herdr-agent-state.sh")])
+        with mock.patch.object(self.kd, "tmux_running", lambda: True), mock.patch.object(self.kd, "running", lambda name: False):
+            ctx = self.run_check("hooks-live")
+        self.assertEqual(self.statuses(ctx, "hooks-live"), [("ok", "claude-state"), ("warn", "herdr-agent-state.sh")])
+
+
+class SkillsCheck(Base):
+    def skill(self, kit, name, front):
+        write(kit / f"plugins/parker-work/skills/{name}/SKILL.md", f"---\n{front}\n---\n\nBody.\n")
+
+    def test_good_skills_and_prompts_pass(self):
+        kit = self.repo("kit", {"tools/real.py": ""})
+        self.skill(kit, "alpha", "name: alpha\ndescription: Does alpha.")
+        (self.home / ".local/share").mkdir(parents=True)
+        write(kit / "jobs/defs/job.md", "Run `tools/real.py`, read `~/Projects/other-machine/x`, write `out/YYYY-MM-DD.md` "
+              "and type `/model`. Skip `<path>` and `~/.local/share/store-*`.\n")
+        self.assertEqual(self.statuses(self.run_check("skills"), "skills"), [("ok", "skills and job prompts")])
+
+    def test_bad_frontmatter_and_missing_paths_fail(self):
+        kit = self.repo("kit")
+        self.skill(kit, "alpha", "name: beta\ndescription: Wrong name.")
+        self.skill(kit, "gamma", "name: gamma")
+        (kit / "plugins/parker-work/skills/empty").mkdir()
+        (self.home / ".local/share").mkdir(parents=True)
+        write(kit / "jobs/defs/job.md", "Run `tools/gone.py` and read `~/.local/share/store/gone.jsonl`.\n")
+        ctx = self.run_check("skills")
+        details = {r["subject"].rsplit("/", 1)[-1]: r["detail"] for r in ctx.results}
+        self.assertIn("'beta'", details["alpha"])
+        self.assertIn("description is missing", details["gamma"])
+        self.assertEqual(details["empty"], "has no SKILL.md")
+        self.assertIn("tools/gone.py, ~/.local/share/store/gone.jsonl", details["job.md"])
+        self.assertTrue(all(r["status"] == "fail" for r in ctx.results))
+
+    def test_a_path_found_in_another_repo_passes(self):
+        kit = self.repo("kit")
+        self.repo("core", {"plugins/parker-core/context/preferences.md": ""})
+        write(kit / "jobs/defs/job.md", "Edit `plugins/parker-core/context/preferences.md`.\n")
+        self.assertEqual(self.statuses(self.run_check("skills"), "skills"), [("ok", "skills and job prompts")])
+
+
+class VendoredCheck(Base):
+    def test_copies_must_match_lib(self):
+        dot = self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n", "herdr-app/mods/a/hold-keyboard.js": "v2\n"})
+        kit = self.repo("kit", {"herdr-mods/b/hold-keyboard.js": "v2\n"})
+        self.assertEqual(self.statuses(self.run_check("vendored"), "vendored"), [("ok", "herdr-app/lib copies")])
+        write(kit / "herdr-mods/b/hold-keyboard.js", "v1\n")
+        ctx = self.run_check("vendored")
+        self.assertEqual([r["status"] for r in ctx.results], ["fail"])
+        self.assertEqual(ctx.results[0]["fix"], f"cp {dot / 'herdr-app/lib/hold-keyboard.js'} {kit / 'herdr-mods/b/hold-keyboard.js'}")
+
+
+class StoreChecks(Base):
+    def test_modes(self):
+        store = self.home / ".local/share/parker-voice"
+        write(store / "sessions/s1/after.md", "x", 0o600)
+        (store / "sessions/s1").chmod(0o700)
+        (store / "sessions").chmod(0o700)
+        store.chmod(0o700)
+        self.assertEqual(self.statuses(self.run_check("modes"), "modes"), [("ok", "~/.local/share/parker-voice")])
+        write(store / "sessions/s1/comments.json", "{}", 0o644)
+        ctx = self.run_check("modes")
+        self.assertEqual(ctx.results[0]["status"], "warn")
+        self.assertIn("1 entries", ctx.results[0]["detail"])
+
+    def test_feedback(self):
+        events = [{"event": "edited", "id": "a", "changed_lines": 3}, {"event": "edited", "id": "b", "changed_lines": 0},
+                  {"event": "classified", "id": "b"}, {"event": "edited", "id": "c", "changed_lines": 0}]
+        write(self.home / ".local/share/parker-voice/edits.jsonl", "\n".join(json.dumps(e) for e in events) + "\n")
+        ctx = self.run_check("feedback")
+        self.assertEqual(ctx.results[0]["status"], "warn")
+        self.assertIn("2 edited drafts have no classified event, 1 of them with edits", ctx.results[0]["detail"])
+        events.append({"event": "classified", "id": "a"})
+        events.append({"event": "classified", "id": "c"})
+        write(self.home / ".local/share/parker-voice/edits.jsonl", "\n".join(json.dumps(e) for e in events) + "\n")
+        self.assertEqual(self.run_check("feedback").results[0]["status"], "ok")
+
+
+class CommandChecks(Base):
+    def test_mod_links_runs_link_check(self):
+        dot = self.repo("dotfiles")
+        link = write(dot / "herdr-app/link.py", "import sys\nassert sys.argv[1:] == ['--check']\nprint('Checking Herdr')\n")
+        self.assertEqual(self.run_check("mod-links").results[0]["status"], "ok")
+        write(link, "import sys\nprint('would link /h/.local/bin/kit-doctor -> x')\nsys.exit(1)\n")
+        ctx = self.run_check("mod-links")
+        self.assertEqual(ctx.results[0]["status"], "fail")
+        self.assertEqual(ctx.results[0]["detail"], "would link /h/.local/bin/kit-doctor -> x")
+
+    def test_worktrees_warns_on_merged_or_old_ones_with_no_session(self):
+        kit = self.repo("kit")
+        now = int(time.time())
+        rows = [{"path": "/w/live", "sessions": ["t1"], "merged": True, "last_commit": now},
+                {"path": "/w/merged", "sessions": [], "merged": True, "last_commit": now, "dirty": False},
+                {"path": "/w/old", "sessions": [], "merged": False, "last_commit": now - 30 * 86400, "dirty": True},
+                {"path": "/w/fresh", "sessions": [], "merged": False, "last_commit": now - 86400}]
+        write(kit / "tools/worktrees/agent-wt",
+              f"import sys, json\nassert sys.argv[1:] == ['status', '--json', '--offline'], sys.argv\nprint(json.dumps({rows!r}))\n")
+        ctx = self.run_check("worktrees", offline=True)
+        self.assertEqual(self.statuses(ctx, "worktrees"), [("warn", "/w/merged"), ("warn", "/w/old")])
+        self.assertEqual(ctx.results[0]["fix"], "agent-wt done /w/merged")
+        self.assertIn("last commit 30 days ago, uncommitted changes", ctx.results[1]["detail"])
+        write(kit / "tools/worktrees/agent-wt", f"import json\nprint(json.dumps({rows[:1]!r}))\n")
+        self.assertEqual(self.statuses(self.run_check("worktrees"), "worktrees"), [("ok", "worktrees")])
+
+
+class GitChecks(Base):
+    def clone(self, role):
+        origin = self.root / f"{role}-origin.git"
+        seed = self.root / f"{role}-seed"
+        seed.mkdir()
+        git(seed, "init", "-q", "-b", "main")
+        write(seed / "README.md", "hi\n")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", "init")
+        git(self.root, "clone", "-q", "--bare", str(seed), str(origin))
+        path = self.root / role
+        git(self.root, "clone", "-q", str(origin), str(path))
+        self.repos[role] = path
+        return path, seed, origin
+
+    def test_checkouts(self):
+        kit, _, _ = self.clone("kit")
+        dot, _, _ = self.clone("dotfiles")
+        self.repos["core"] = self.root / "nowhere"
+        for offline in (True, False):
+            ctx = self.run_check("checkouts", offline=offline)
+            self.assertEqual([r["status"] for r in ctx.results], ["ok", "ok", "fail"], offline)
+        write(kit / "new.txt", "x\n")
+        git(kit, "add", "-A")
+        git(kit, "commit", "-q", "-m", "local")
+        git(dot, "switch", "-q", "-c", "feature")
+        ctx = self.run_check("checkouts")
+        by = {r["subject"]: r for r in ctx.results}
+        self.assertEqual((by["kit"]["status"], by["kit"]["detail"], by["kit"]["fix"]), ("warn", "1 commits not pushed", f"git -C {kit} push"))
+        self.assertEqual(by["dotfiles"]["status"], "fail")
+        self.assertIn("on feature, not main", by["dotfiles"]["detail"])
+
+    def test_checkouts_behind_origin(self):
+        kit, seed, origin = self.clone("kit")
+        write(seed / "more.txt", "x\n")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", "more")
+        git(seed, "push", "-q", str(origin), "main")
+        ctx = self.run_check("checkouts")
+        self.assertEqual(ctx.results[0]["status"], "warn")
+        self.assertIn("origin has commits this checkout lacks", ctx.results[0]["detail"])
+
+    def test_tracking_refs(self):
+        kit, _, origin = self.clone("kit")
+        git(origin, "branch", "gone", "main")
+        git(kit, "fetch", "-q", "origin")
+        self.assertEqual(self.run_check("tracking-refs").results[0]["status"], "ok")
+        git(origin, "branch", "-D", "gone")
+        ctx = self.run_check("tracking-refs")
+        self.assertEqual((ctx.results[0]["status"], ctx.results[0]["detail"]), ("warn", "1 refs to deleted branches: origin/gone"))
+        self.assertEqual(self.run_check("tracking-refs", offline=True).results, [])
+
+
+class Main(Base):
+    def manifest(self, checks):
+        return {"name": "mac", "doctor": {"repos": {k: str(v) for k, v in self.repos.items()}, "checks": checks}}
+
+    def test_text_output_and_exit_code(self):
+        self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n", "herdr-app/mods/a/hold-keyboard.js": "v1\n"})
+        write(self.home / ".local/share/parker-voice/edits.jsonl", "")
+        out = io.StringIO()
+        with mock.patch.object(self.kd.machine, "manifest", lambda _name=None: self.manifest(["vendored", "feedback"])), \
+             mock.patch.dict(os.environ, {"HOME": str(self.home)}), redirect_stdout(out):
+            code = self.kd.main(["--offline", "--no-tests"])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("FAIL  vendored  "))
+        self.assertIn(" -> cp ", lines[0])
+        self.assertEqual(lines[-1], "1 ok, 0 warn, 1 fail")
+
+    def test_json_output_and_only(self):
+        self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n"})
+        out = io.StringIO()
+        with mock.patch.object(self.kd.machine, "manifest", lambda _name=None: self.manifest(["vendored", "modes"])), \
+             mock.patch.dict(os.environ, {"HOME": str(self.home)}), redirect_stdout(out):
+            code = self.kd.main(["--json", "--only", "vendored"])
+        data = json.loads(out.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual((data["machine"], data["checks"], data["summary"]), ("mac", ["vendored"], {"ok": 1, "warn": 0, "fail": 0}))
+
+    def test_a_crashing_check_is_a_fail_not_a_crash(self):
+        ctx = self.ctx()
+        with mock.patch.dict(self.kd.CHECKS, {"modes": lambda c: 1 / 0}):
+            summary = self.kd.doctor(ctx, ["modes"])
+        self.assertEqual(summary["fail"], 1)
+        self.assertIn("ZeroDivisionError", ctx.results[0]["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

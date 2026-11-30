@@ -37,3 +37,9 @@ rules = [
   "Herdr music mod, Spotify controls, UI, launcher, keys, layouts and machine configuration belong in dotfiles. Agent skills, hooks, agent CLIs and context belong in parker-agent-kit. Use the catalog descriptions for other work.",
   "For general work or no identifiable software project, choose devclarity-vault. For Tasks Play with no identifiable project, use its default folder instead.",
 ]
+
+[doctor]
+# kit-doctor's checkouts (by role) and the checks that apply here. See kit-doctor in README.md.
+repos = { kit = "~/Documents/internal/repos/parker-agent-kit", dotfiles = "~/dotfiles", core = "~/Documents/personal/repos/parker-plugins" }
+checks = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
+          "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs"]
