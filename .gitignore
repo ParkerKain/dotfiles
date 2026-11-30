@@ -27,3 +27,6 @@ zsh/devclarity-mac.zshrc
 /herdr-app/settings.json
 __pycache__/
 herdr-shot.png
+.config/nvim/.crush/
+.config/nvim/CRUSH.md
+.config/kitty/kitty.conf.bak
