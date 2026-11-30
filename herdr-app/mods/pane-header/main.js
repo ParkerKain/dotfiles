@@ -263,6 +263,9 @@ export default class PaneHeader extends View {
     // Herdr doesn't clip a header to its frame, so the row rounds itself to the frame's inner
     // corner (radius minus border). Every Parker layout keeps border and focus widths equal.
     const corner = Math.max(0, (Number(frame?.radius) || 0) - (Number(frame?.border?.width) || 0));
+    // Herdr's veil fades a pane's terminal but not its header, so a veiled pane's name dims to
+    // match. The veil follows the tab's selected pane (p.focused), not keyboard focus.
+    const veiled = Number(frame?.veil) > 0 && !p.focused && !p.zoomed;
     const dark = solid(t.chrome);
     const width = this.width();
     const row = h_flex()
@@ -287,7 +290,7 @@ export default class PaneHeader extends View {
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
+      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(veiled ? t.dim : t.foreground).child(name))
       .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
