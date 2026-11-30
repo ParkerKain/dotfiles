@@ -267,6 +267,50 @@ esac
         self.assertEqual(out["outcome"], "ok: drafted prep")
         self.assertTrue((self.tmp / "exited").exists())
 
+    def test_a_slow_start_keeps_watching_and_records_a_completion_line(self):
+        # Idle at turn 0 until the start window has passed (the runner records start=slow),
+        # then a finished turn a few polls later.
+        self.write("prep", f'repo = "{self.repo}"\nagent = "codex"\nprompt = "x"\nclose_when_done = true\n')
+        (self.tmp / "bin/hc").write_text(f"""#!/bin/sh
+case "$1" in
+  run) echo '{{"address": "t1"}}' ;;
+  wait) echo '{{"status": "done", "reason": "status"}}' ;;
+  get)
+    if grep -q '"start": "slow"' '{self.tmp}/state/runs.jsonl' 2>/dev/null; then
+      n=$(cat '{self.tmp}/polls' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '{self.tmp}/polls'
+    else
+      n=0
+    fi
+    if [ -f '{self.tmp}/exited' ]; then
+      echo '{{"state": "exited"}}'
+    elif [ $n -gt 3 ]; then
+      echo 'ok: drafted prep' > '{self.tmp}/state/prep.outcome'
+      echo '{{"state": "live", "status": {{"state": "done"}}, "turn": 1}}'
+    else
+      echo '{{"state": "live", "status": {{"state": "idle"}}, "turn": 0}}'
+    fi ;;
+  send) touch '{self.tmp}/exited'; echo '{{}}' ;;
+  *) echo '{{}}' ;;
+esac
+""")
+        out = json.loads(self.job("run", "prep").stdout)
+        self.assertTrue(out["started"])
+        self.assertEqual(out["outcome"], "ok: drafted prep")
+        runs = [json.loads(line) for line in (self.tmp / "state/runs.jsonl").read_text().splitlines()]
+        self.assertEqual(runs[1].get("start"), "slow")
+        self.assertEqual(runs[-1]["outcome"], "ok: drafted prep")
+        self.assertTrue(runs[-1]["closed"])
+
+    def test_a_run_that_never_starts_records_why(self):
+        self.write("prep", f'repo = "{self.repo}"\nagent = "codex"\nprompt = "x"\nclose_when_done = true\n')
+        self.fake_session("idle", turn=0)
+        r = self.job("run", "prep", env={"JOB_POLL_SECONDS": "0.0001"}, check=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse(json.loads(r.stdout)["started"])
+        last = json.loads((self.tmp / "state/runs.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(last["status"], "not-started")
+        self.assertIn("10 minutes", last["outcome"])
+
     def test_a_session_that_errors_still_records_an_outcome(self):
         self.fake_session("error")
         self.write("brief", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\nclose_when_done = true\n')

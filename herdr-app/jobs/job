@@ -428,10 +428,17 @@ def run(args):
     record(job["name"], session, addr, ts=int(started_at))
     info, status = wait_for_start(addr)
     if status is None or (status == "idle" and info.get("turn", 0) == 0):
-        print(json.dumps({"session": session, "address": addr, "started": False,
-                          "why": "agent did not start a turn within 45 seconds. "
-                                 f"Open it (hc attach {session}) to check for a startup prompt."}))
-        sys.exit(2)
+        # A slow start (a trust prompt, a slow MCP server) can still begin. Keep watching for
+        # 10 minutes so the run still gets its completion line, outcome and auto-close.
+        record(job["name"], session, addr, ts=int(started_at), start="slow")
+        info, status = wait_for_start(addr, timeout=600)
+        if status is None or (status == "idle" and info.get("turn", 0) == 0):
+            record(job["name"], session, addr, ts=int(started_at), status="not-started",
+                   outcome="error: agent did not start a turn in 10 minutes")
+            print(json.dumps({"session": session, "address": addr, "started": False,
+                              "why": "agent did not start a turn within 10 minutes. "
+                                     f"Open it (hc attach {session}) to check for a startup prompt."}))
+            sys.exit(2)
     if (args.wait or close) and status == "working":
         while True:
             state = hc("wait", addr, "--timeout", "600", check=False)
