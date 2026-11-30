@@ -58,7 +58,13 @@ PATH = os.environ.get("JOB_PATH", PATH)  # tests point this at fake hc and herdr
 # Codex only sees Herdr when it runs its shell commands in-process.
 AGENTS = {"claude": ["claude"], "codex": ["codex", "--no-daemon"]}
 STATE = Path(os.environ.get("JOB_STATE_DIR", HOME / ".local/state/parker-jobs"))
+# One line per scheduled invocation: a start (job, session, address, ts), then a completion line with
+# the same session and ts (status, turn, duration, outcome, closed) when the runner waits, or a
+# skip (session null, skipped "paused"). Readers ignore lines with no session for "last run".
 RUNS = STATE / "runs.jsonl"
+# Completion lines date from the engine of 27 Nov 2026 (88767a8). Older close_when_done runs never
+# wrote one, so job missed only expects one from runs started after this.
+COMPLETION_SINCE = 1795815464
 # While this file exists, scheduled job runs and hook checks skip.
 PAUSED = STATE / "paused"
 LAUNCHD = Path(os.environ.get("JOB_LAUNCHD_DIR", HOME / "Library/LaunchAgents"))
@@ -393,7 +399,11 @@ def run(args):
     job = load(args.name)
     if job["kind"] != "job":
         die(f"{job['name']} is a hook; use `job check {job['name']}`")
-    if paused() and not args.force:
+    pause = paused()
+    if pause and not args.force:
+        # Recorded, so job missed and job resume can name the slot this pause cost.
+        record(job["name"], None, None, skipped="paused", **({"by": pause["by"]} if pause.get("by") else {}),
+               **started_by("job", job["name"]))
         print(json.dumps({"session": None, "started": False, "paused": True,
                           "why": f"jobs are paused; {job['name']} skipped (job resume, or run it with --force)"}))
         return
@@ -425,7 +435,9 @@ def run(args):
         if placeholder:
             herdr_do("tab.close", {"id": placeholder, "confirmed": True})
         name_tab(addr, job.get("tab") or job["name"].replace("-", " ").capitalize())
-    record(job["name"], session, addr, ts=int(started_at))
+    # expect says this run will get a completion line, so job missed can tell a lost one from none due.
+    record(job["name"], session, addr, ts=int(started_at), **({"expect": "close"} if close else {}),
+           **started_by("job", job["name"]))
     info, status = wait_for_start(addr)
     if status is None or (status == "idle" and info.get("turn", 0) == 0):
         # A slow start (a trust prompt, a slow MCP server) can still begin. Keep watching for
@@ -510,16 +522,43 @@ def record(name, session, address, ts=None, **done):
         f.write(json.dumps({"job": name, "session": session, "address": address, "ts": ts or int(time.time())} | done) + "\n")
 
 
-def last_runs():
-    last = {}
+def started_by(kind, name):
+    """{"via": "schedule"} when launchd or systemd started this process for that job or hook, else {}
+    (started by hand or from the panel). launchd sets XPC_SERVICE_NAME to the plist's label, and a
+    systemd service's cgroup path ends in its unit name."""
+    if os.environ.get("XPC_SERVICE_NAME") == Launchd.label(name, kind):
+        return {"via": "schedule"}
+    if LINUX:
+        try:
+            if f"/{Systemd.unit(name, kind)}.service" in Path("/proc/self/cgroup").read_text():
+                return {"via": "schedule"}
+        except OSError:
+            pass
+    return {}
+
+
+def run_lines():
+    """Every readable runs.jsonl line, oldest first. Lines from older engines lack the newer keys."""
+    lines = []
     if RUNS.exists():
         for line in RUNS.read_text().splitlines():
             try:
                 r = json.loads(line)
-                last[r["job"]] = r
-            except (ValueError, KeyError):
-                pass
-    return last
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("job") and isinstance(r.get("ts"), (int, float)):
+                lines.append(r)
+    return lines
+
+
+def is_start(r):
+    """The first line of a run (not its slow-start mark, completion line or a skip)."""
+    return bool(r.get("session")) and not any(k in r for k in ("status", "start", "skipped"))
+
+
+def last_runs():
+    """The last line per job that names a session. A skip has none, so the last started run stays."""
+    return {r["job"]: r for r in run_lines() if r.get("session")}
 
 
 # ---- hooks ----------------------------------------------------------------

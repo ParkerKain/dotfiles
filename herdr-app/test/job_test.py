@@ -217,6 +217,50 @@ class JobTest(unittest.TestCase):
         out = json.loads(self.job("run", "weekly").stdout)
         self.assertEqual((out["started"], out["paused"]), (False, True))
 
+    def runs(self):
+        path = self.tmp / "state/runs.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_paused_skip_is_recorded_with_who_paused_and_how_it_started(self):
+        self.weekly()
+        self.job("pause", "--by", "demo")
+        self.job("run", "weekly", env={"XPC_SERVICE_NAME": "com.parker.job.weekly"})
+        skip, = self.runs()
+        self.assertEqual({k: skip[k] for k in ("job", "session", "address", "skipped", "by", "via")},
+                         {"job": "weekly", "session": None, "address": None, "skipped": "paused", "by": "demo", "via": "schedule"})
+        # A run by hand (no launchd label) carries no via.
+        self.job("run", "weekly")
+        self.assertNotIn("via", self.runs()[-1])
+
+    def test_status_keeps_the_last_started_run_after_old_lines_and_a_skip(self):
+        # Lines as engines before 27 Nov wrote them (start only), a completion line, then a skip last.
+        self.weekly()
+        log = self.tmp / "calls.log"
+        (self.tmp / "bin/hc").write_text(f"#!/bin/sh\necho \"hc $*\" >> {log}\necho '{{}}'\n")
+        state = self.tmp / "state"
+        state.mkdir()
+        (state / "runs.jsonl").write_text(
+            '{"job": "weekly", "session": "weekly-1120-0500", "address": "t1", "ts": 1795000000}\n'
+            "not json\n"
+            '{"job": "weekly", "session": "weekly-1121-0500", "address": "t2", "ts": 1795100000}\n'
+            '{"job": "weekly", "session": "weekly-1121-0500", "address": "t2", "ts": 1795100000, "status": "done", '
+            '"turn": 1, "duration": 9, "outcome": "ok: done", "closed": true}\n'
+            '{"job": "weekly", "session": null, "address": null, "ts": 1795200000, "skipped": "paused"}\n')
+        row, = json.loads(self.job("status").stdout)["jobs"]
+        self.assertEqual((row["last"]["session"], row["last"]["ts"]), ("weekly-1121-0500", 1795100000))
+        self.assertIn("hc get --json weekly-1121-0500", log.read_text())
+        self.assertNotIn("None", log.read_text())
+
+    def test_a_run_records_whether_a_completion_line_is_due(self):
+        self.write("brief", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\nclose_when_done = true\n')
+        self.write("plain", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\n')
+        self.fake_session("working")
+        self.job("run", "plain")
+        self.assertNotIn("expect", self.runs()[0])
+        self.fake_session("error")
+        self.job("run", "brief")
+        self.assertEqual(self.runs()[1]["expect"], "close")
+
     def test_pause_until_lifts_itself(self):
         out = json.loads(self.job("pause", "--until", "90m").stdout)["paused"]
         self.assertAlmostEqual(out["until"] - out["ts"], 5400, delta=5)
