@@ -282,15 +282,18 @@ class CommandChecks(Base):
     def test_worktrees_warns_on_merged_or_old_ones_with_no_session(self):
         kit = self.repo("kit")
         now = int(time.time())
-        rows = [{"path": "/w/live", "sessions": ["t1"], "merged": True, "last_commit": now},
-                {"path": "/w/merged", "sessions": [], "merged": True, "last_commit": now, "dirty": False},
-                {"path": "/w/old", "sessions": [], "merged": False, "last_commit": now - 30 * 86400, "dirty": True},
-                {"path": "/w/fresh", "sessions": [], "merged": False, "last_commit": now - 86400}]
+        rows = [{"path": "/w/live", "branch": "wt/a", "sessions": ["t1"], "merged": True, "last_commit": now},
+                {"path": "/w/merged", "branch": "wt/b", "sessions": [], "merged": True, "last_commit": now, "dirty": False},
+                {"path": "/w/old", "branch": "wt/c", "sessions": [], "merged": False, "last_commit": now - 30 * 86400, "dirty": True},
+                {"path": "/w/fresh", "branch": "wt/d", "sessions": [], "merged": False, "last_commit": now - 86400},
+                {"path": "/w/detached", "repo": "/r", "branch": None, "sessions": [], "merged": True, "last_commit": now}]
         write(kit / "tools/worktrees/agent-wt",
               f"import sys, json\nassert sys.argv[1:] == ['status', '--json', '--offline'], sys.argv\nprint(json.dumps({rows!r}))\n")
         ctx = self.run_check("worktrees", offline=True)
-        self.assertEqual(self.statuses(ctx, "worktrees"), [("warn", "/w/merged"), ("warn", "/w/old")])
+        self.assertEqual(self.statuses(ctx, "worktrees"), [("warn", "/w/merged"), ("warn", "/w/old"), ("warn", "/w/detached")])
         self.assertEqual(ctx.results[0]["fix"], "agent-wt done /w/merged")
+        self.assertEqual(ctx.results[1]["fix"], "check it, then agent-wt done /w/old --force")
+        self.assertEqual(ctx.results[2]["fix"], "git -C /r worktree remove /w/detached")
         self.assertIn("last commit 30 days ago, uncommitted changes", ctx.results[1]["detail"])
         write(kit / "tools/worktrees/agent-wt", f"import json\nprint(json.dumps({rows[:1]!r}))\n")
         self.assertEqual(self.statuses(self.run_check("worktrees"), "worktrees"), [("ok", "worktrees")])

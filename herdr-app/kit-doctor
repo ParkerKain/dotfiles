@@ -441,10 +441,12 @@ def check_worktrees(ctx):
         if w.get("sessions"):
             continue
         age = (now - w["last_commit"]) / 86400 if w.get("last_commit") else None
+        # agent-wt done needs a branch, so a detached worktree is removed with git (which refuses a dirty one).
+        done = f"agent-wt done {w['path']}" if w.get("branch") else f"git -C {w.get('repo')} worktree remove {w['path']}"
         if w.get("merged"):
-            why, fix = "merged", f"agent-wt done {w['path']}"
+            why, fix = "merged", done
         elif age is not None and age > STALE_DAYS:
-            why, fix = f"last commit {int(age)} days ago", f"check it, then agent-wt done {w['path']} --force"
+            why, fix = f"last commit {int(age)} days ago", f"check it, then {done}" + (" --force" if w.get("branch") else "")
         else:
             continue
         stale += 1
