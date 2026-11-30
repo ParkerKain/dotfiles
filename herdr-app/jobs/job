@@ -12,6 +12,10 @@ A source folder holds TOML files of two kinds:
         require_visible = true requires an open app and an existing local space.
         On Linux, open the app if needed when a Wayland session is available.
         approve_for_me = true opts the two visible Codex Finance jobs into automatic review.
+        close_when_done = true asks the agent for an outcome line, records it and
+        exits the session after `ok`. outcome = "keep" asks for the same line, waits
+        for the turn to end (through a blocked prompt for up to 12 hours), records it
+        and leaves the session open for review.
         `job run <name>` starts one interactive agent under herdr-core (hc), so
         it shows in the Herdr app and phone inbox and can take another turn.
   hook  check = "<script>" and interval = <seconds>. The script answers
@@ -21,8 +25,19 @@ A source folder holds TOML files of two kinds:
 Scheduling uses launchd on macOS and systemd user timers on Linux. Nothing here
 is a daemon: the scheduler fires `job run` or `job check`.
 
+Records live in ~/.local/state/parker-jobs/. runs.jsonl has a line for every
+`job run`: its start, a completion line for close_when_done, keep and errored runs,
+and a skip line when a pause stopped it. hooks.jsonl has one line per hook check
+(30 days, mode 0600), with any URL in a result or error cut to its host.
+
   job list                  every job and hook, its kind and schedule
-  job status                every job and hook as JSON for the Jobs panel
+  job status                every job and hook as JSON for the Jobs panel, with each job's
+                            last outcome; when launchd kept an old time zone, next includes
+                            the measured offset (clock_offset) and next_scheduled does not
+  job missed [--days 7] [--json]
+                            scheduled slots since each schedule was written with no start
+                            within 90 min, starts over 20 min late, skips, and runs missing
+                            their completion line; judged against the clock offset. Exit 0
   job run <name> [--wait]   start a job now (--wait: block until it stops working;
                             close_when_done = true in the job also exits it after an ok run)
   job check <hook>          run a hook's check now
@@ -30,7 +45,8 @@ is a daemon: the scheduler fires `job run` or `job check`.
                             a run started by hand (--force) still goes.
                             --by <who> tags the pause; resume --by <who> only lifts a
                             pause that <who> made (the Demo layout uses --by demo);
-                            pause --until <90m|2h|HH:MM|YYYY-MM-DD HH:MM> lifts itself then
+                            pause --until <90m|2h|HH:MM|YYYY-MM-DD HH:MM> lifts itself then;
+                            resume lists the slots the pause skipped and starts none of them
   job unit <name>           print the launchd plist or systemd units for its schedule
   job install <name>        write and load that schedule
   job uninstall <name>      unload and remove it
