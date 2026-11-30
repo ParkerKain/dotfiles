@@ -312,6 +312,29 @@ class JobTest(unittest.TestCase):
         self.job("run", "brief")
         self.assertEqual(self.runs()[1]["expect"], "close")
 
+    def test_resume_names_what_the_pause_skipped_and_starts_nothing(self):
+        self.weekly()
+        self.hook()
+        log = self.tmp / "calls.log"
+        (self.tmp / "bin/hc").write_text(f"#!/bin/sh\necho \"hc $*\" >> {log}\necho '{{}}'\n")
+        self.write_runs([{"job": "weekly", "session": None, "address": None, "ts": 1000, "skipped": "paused"}])  # an older pause
+        self.job("pause", "--by", "demo")
+        self.job("run", "weekly")
+        self.job("check", "mail-inbox")
+        self.job("check", "mail-inbox")
+        # Another owner's resume lifts nothing and reports nothing.
+        self.assertNotIn("skipped", json.loads(self.job("resume", "--by", "someone").stdout))
+        out = self.job("resume", "--by", "demo")
+        data = json.loads(out.stdout)
+        self.assertIsNone(data["paused"])
+        self.assertEqual([s["job"] for s in data["skipped"]], ["weekly"])
+        self.assertEqual(data["hooks_skipped"], {"mail-inbox": 2})
+        self.assertIn("skipped while paused: weekly", out.stderr)
+        self.assertIn("job run weekly --force", out.stderr)
+        self.assertIn("2 mail-inbox checks", out.stderr)
+        self.assertFalse(log.exists())  # no hc call: nothing was started
+        self.assertFalse((self.tmp / "checked").exists())
+
     def test_pause_until_lifts_itself(self):
         out = json.loads(self.job("pause", "--until", "90m").stdout)["paused"]
         self.assertAlmostEqual(out["until"] - out["ts"], 5400, delta=5)
@@ -518,7 +541,8 @@ esac
         self.write(name, f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\n{extra}[schedule]\ntimes = {json.dumps(times)}\n')
         self.job("install", name, env={"JOB_SCHEDULER_FORMAT": "launchd"})
         plist = self.tmp / f"launchd/com.parker.job.{name}.plist"
-        os.utime(plist, (time.time() - 30 * 86400,) * 2)  # scheduled long before the window
+        then = time.time() - 30 * 86400
+        os.utime(plist, (then, then))  # scheduled long before the window
 
     def write_runs(self, lines):
         (self.tmp / "state").mkdir(exist_ok=True)

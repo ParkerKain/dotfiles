@@ -1155,6 +1155,31 @@ def missed(days=7, now=None):
             "jobs": checked, "items": sorted(found, key=lambda i: (i.get("slot") or i.get("started") or 0, i["job"]))}
 
 
+def skipped_during(since):
+    """What a pause skipped from `since` on: job slots (from runs.jsonl) and hook checks per hook."""
+    items = {i["name"]: i for i in all_items()}
+    lines = run_lines()
+    shift = (clock_offset(lines, list(items.values())) or {}).get("seconds", 0)
+    jobs = []
+    for r in lines:
+        if r.get("skipped") and r["ts"] >= since:
+            sched = (items.get(r["job"]) or {}).get("schedule")
+            slot = nearest_slot(sched, r["ts"] - shift) if sched else None
+            jobs.append({"job": r["job"], "at": r["ts"], "slot": slot})
+    hooks = {}
+    try:
+        for line in HOOKS_LOG.read_text().splitlines():
+            try:
+                h = json.loads(line)
+            except ValueError:
+                continue
+            if h.get("skipped") and h.get("ts", 0) >= since:
+                hooks[h["hook"]] = hooks.get(h["hook"], 0) + 1
+    except OSError:
+        pass
+    return jobs, hooks
+
+
 def print_missed(report):
     off = report["offset"]
     if off:
@@ -1276,9 +1301,21 @@ def main():
                                          | ({"until": until_epoch(args.until)} if args.until else {})))
         print(json.dumps({"ok": True, "paused": paused()}))
     elif args.cmd == "resume":
-        if not args.by or (paused() or {}).get("by") == args.by:
+        pause = paused()
+        lifted = pause and (not args.by or pause.get("by") == args.by)
+        if lifted:
             PAUSED.unlink(missing_ok=True)
-        print(json.dumps({"ok": True, "paused": paused()}))
+        out = {"ok": True, "paused": paused()}
+        if lifted:
+            # Say what the pause cost. Nothing is started: a slot that still matters is run by hand.
+            out["skipped"], out["hooks_skipped"] = skipped_during(pause.get("ts", 0))
+            for s in out["skipped"]:
+                slot = f"the {stamp(s['slot'])} slot" if s["slot"] else "a run"
+                print(f"skipped while paused: {s['job']}, {slot} (fired {stamp(s['at'])}). "
+                      f"job run {s['job']} --force starts it now.", file=sys.stderr)
+            for hook, n in out["hooks_skipped"].items():
+                print(f"skipped while paused: {n} {hook} checks. The next check catches up.", file=sys.stderr)
+        print(json.dumps(out))
     elif args.cmd == "refresh":
         refresh(args.check)
     elif args.cmd == "missed":

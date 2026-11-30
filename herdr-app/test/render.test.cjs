@@ -65,6 +65,7 @@ const jobs = mod => {
   mod.jobs = [{name: 'a', agent: 'claude', times: ['05:00'], weekdays: [1, 2, 3, 4, 5], next: 1, loaded: true, last: null, error: null},
     {name: 'b', agent: 'codex', times: ['15:00'], weekdays: [5], next: 2, loaded: true, error: null, keep: true,
       last: {ts: 1, session: 'b-1', address: null, state: 'gone'}, outcome: {ts: 2, session: 'b-1', text: 'ok: proposed two rules'}}];
+  mod.notice = 'Skipped while paused: b Fri 3:00 PM.';
   mod.clock = 'the time zone changed'; mod.clockOffset = {seconds: 3600, median: 3640, samples: 9, since: 1};
   mod.hooks = [{name: 'mail-inbox', title: 'Mail inbox', interval: 300, loaded: true, last_check: null, last_trigger: null, error: 'boom'}];
 };

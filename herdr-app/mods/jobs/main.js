@@ -138,6 +138,9 @@ export default class Jobs extends View {
       let out = {};
       try { out = JSON.parse(r.stdout); } catch { /* reported below */ }
       if (out.ok) { this.paused = out.paused ?? null; this.error = null; } else this.error = r.stderr.trim() || "pause failed";
+      // A resume names the slots the pause skipped; nothing was started for them.
+      const skipped = out.skipped ?? [];
+      this.notice = skipped.length ? `Skipped while paused: ${skipped.map(s => `${s.job} ${day(s.slot ?? s.at, Date.now())} ${clock(s.slot ?? s.at)}`).join(", ")}. Run one with ▶ if it still matters.` : null;
       this.pausing = false;
       cx.notify();
     });
@@ -264,6 +267,8 @@ export default class Jobs extends View {
       .when(this.clock, (el) => el.child(div().px(12).py(8).border_b(1).border_color(t.border).text_color(t.blocked)
         .child(clockNote(this.clock, this.clockOffset))))
       .when(this.error, (el) => el.child(div().p(10).text_color(t.blocked).child(this.error)))
+      .when(this.notice && !this.paused, (el) => el.child(div().px(12).py(8).border_b(1).border_color(t.border).text_color(t.muted)
+        .child(this.notice)))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(6)
         .child(div().p(4).font_semibold().text_color(t.foreground).child(`Jobs · ${this.jobs.length}`))
         .when(!this.jobs.length && !this.error, (el) => el.child(div().p(8).text_color(t.dim).child("No jobs on this machine.")))
