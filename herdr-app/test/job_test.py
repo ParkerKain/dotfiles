@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -497,6 +498,101 @@ esac
         rows = {r["name"]: r["error"] for r in json.loads(self.job("status").stdout)["jobs"]}
         self.assertIn('can only be "keep"', rows["a"])
         self.assertIn("drop close_when_done", rows["b"])
+
+    # ---- job missed and the clock offset
+
+    @staticmethod
+    def slots(times, days, now):
+        """Local slots in the last `days`, the way the engine expands a daily schedule."""
+        out = set()
+        for d in range(days + 1):
+            day = time.localtime(now - d * 86400)
+            for t in times:
+                h, m = (int(x) for x in t.split(":"))
+                at = int(time.mktime((day.tm_year, day.tm_mon, day.tm_mday, h, m, 0, 0, 0, -1)))
+                if now - days * 86400 <= at <= now:
+                    out.add(at)
+        return sorted(out)
+
+    def installed_daily(self, name, times, extra=""):
+        self.write(name, f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\n{extra}[schedule]\ntimes = {json.dumps(times)}\n')
+        self.job("install", name, env={"JOB_SCHEDULER_FORMAT": "launchd"})
+        plist = self.tmp / f"launchd/com.parker.job.{name}.plist"
+        os.utime(plist, (time.time() - 30 * 86400,) * 2)  # scheduled long before the window
+
+    def write_runs(self, lines):
+        (self.tmp / "state").mkdir(exist_ok=True)
+        (self.tmp / "state/runs.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_missed_lists_missed_late_skipped_and_lost_completion_lines(self):
+        times = ["03:00", "09:00", "15:00", "21:00"]
+        self.installed_daily("brief", times, extra="close_when_done = true\n")
+        self.installed_daily("plain", ["03:00"])
+        now = int(time.time())
+        slots = self.slots(times, 7, now)
+        old = [s for s in slots if s < now - 3 * 3600]
+        missed, late, skipped, lost = old[0], old[1], old[2], old[-1]  # lost is after completion lines began
+        lines = []
+        for s in slots:
+            if s in (missed, skipped):
+                continue
+            ts = s + (40 * 60 if s == late else 60)
+            # Old-format start lines (no expect): close_when_done makes the completion line due.
+            lines.append({"job": "brief", "session": f"brief-{s}", "address": "t1", "ts": ts})
+            if s != lost:
+                lines.append({"job": "brief", "session": f"brief-{s}", "address": "t1", "ts": ts, "status": "done", "outcome": "ok"})
+        lines.append({"job": "brief", "session": None, "address": None, "ts": skipped + 30, "skipped": "paused", "by": "demo"})
+        # A job without close_when_done owes no completion line.
+        lines += [{"job": "plain", "session": f"plain-{s}", "address": "t2", "ts": s + 5} for s in self.slots(["03:00"], 7, now)]
+        self.write_runs(lines)
+        out = self.job("missed", "--json")
+        self.assertEqual(out.returncode, 0)
+        report = json.loads(out.stdout)
+        self.assertEqual((report["jobs"], report["offset"]), (["brief", "plain"], None))
+        got = {(i["kind"], i.get("slot") or i.get("started")) for i in report["items"]}
+        self.assertEqual(got, {("missed", missed), ("late", late), ("skipped", skipped), ("no-completion", lost + 60)})
+        by = {i["kind"]: i for i in report["items"]}
+        self.assertEqual((by["skipped"]["reason"], by["skipped"]["by"]), ("paused", "demo"))
+        self.assertIn("started 40 min late", by["late"]["detail"])
+        text = self.job("missed").stdout
+        self.assertIn("2 jobs over 7 days: 1 missed, 1 late, 1 skipped, 1 without a completion line", text)
+
+    def test_missed_skips_slots_before_the_schedule_was_written_and_runs_still_going(self):
+        self.installed_daily("brief", ["03:00", "15:00"], extra="close_when_done = true\n")
+        os.utime(self.tmp / "launchd/com.parker.job.brief.plist")  # written just now
+        self.write_runs([{"job": "brief", "session": "brief-x", "address": "t1", "ts": int(time.time()) - 7200, "expect": "close"}])
+        self.fake_session("working")
+        self.assertEqual(json.loads(self.job("missed", "--json").stdout)["items"], [])
+
+    def stale(self, now):
+        return {"JOB_BOOT_TIME": f"{{ sec = {now - 40 * 86400}, usec = 0 }}", "JOB_ZONE_CHANGED": str(now - 30 * 86400)}
+
+    def test_a_steady_clock_offset_is_reported_once_and_slots_are_judged_against_it(self):
+        times = ["04:00", "16:00"]
+        self.installed_daily("brief", times)
+        now = int(time.time())
+        # launchd fires every slot an hour (and a few seconds) late; one of them is 30 minutes later still.
+        fired = [s for s in self.slots(times, 7, now) if s + 3600 < now]
+        lines = [{"job": "brief", "session": f"b-{s}", "address": "t1", "ts": s + 3600 + (1800 if i == 1 else 20),
+                  "via": "schedule"} for i, s in enumerate(fired)]
+        self.write_runs(lines)
+        report = json.loads(self.job("missed", "--json", env=self.stale(now)).stdout)
+        self.assertEqual((report["offset"]["seconds"], report["offset"]["samples"]), (3600, len(fired)))
+        self.assertEqual([(i["kind"], i["slot"]) for i in report["items"]], [("late", fired[1])])
+        self.assertIn("due", report["items"][0]["detail"])
+        text = self.job("missed", env=self.stale(now)).stdout.splitlines()
+        self.assertTrue(text[0].startswith("offset: launchd fires jobs 60 min late (median of"))
+        self.assertEqual(sum(line.startswith("offset:") for line in text), 1)
+        # job status adds the offset to next and keeps the schedule's own time beside it.
+        data = json.loads(self.job("status", env=self.stale(now)).stdout)
+        row, = data["jobs"]
+        self.assertEqual(data["clock_offset"]["seconds"], 3600)
+        self.assertEqual(row["next"] - row["next_scheduled"], 3600)
+        self.assertGreater(row["next"], now)
+        self.assertIn(time.strftime("%H:%M", time.localtime(row["next_scheduled"])), times)
+        # Without a zone change there is no offset and next is the schedule's time.
+        row, = json.loads(self.job("status").stdout)["jobs"]
+        self.assertEqual(row["next"], row["next_scheduled"])
 
     def test_status_warns_when_the_zone_changed_after_boot(self):
         changed = {"JOB_BOOT_TIME": "{ sec = 1000, usec = 0 } Mon", "JOB_ZONE_CHANGED": "2000"}

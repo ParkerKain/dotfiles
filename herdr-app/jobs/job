@@ -37,7 +37,7 @@ is a daemon: the scheduler fires `job run` or `job check`.
   job refresh [--check]     rewrite the schedule of every job and hook that's turned on,
                             so it runs this engine; list schedules with no definition here
 """
-import argparse, fcntl, json, os, plistlib, re, shutil, subprocess, sys, time
+import argparse, fcntl, json, os, plistlib, re, shutil, statistics, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -772,6 +772,13 @@ class Launchd:
     def loaded(self, name, kind):
         return self.paths(name, kind)[0].exists()
 
+    def written(self, name, kind):
+        """When the schedule file was last written, or None."""
+        try:
+            return int(self.paths(name, kind)[0].stat().st_mtime)
+        except OSError:
+            return None
+
     def installed(self):
         """(name, kind) of every schedule this engine wrote."""
         return [(p.stem.split(".", 3)[3], p.stem.split(".")[2]) for p in sorted(LAUNCHD.glob("com.parker.*.*.plist"))
@@ -836,6 +843,12 @@ class Systemd:
 
     def loaded(self, name, kind):
         return self.paths(name, kind)[1].exists()
+
+    def written(self, name, kind):
+        try:
+            return int(self.paths(name, kind)[1].stat().st_mtime)
+        except OSError:
+            return None
 
     def installed(self):
         found = []
@@ -910,10 +923,10 @@ def systemd_arg(text, exec_word=True):
     return text
 
 
-def stale_clock():
-    """Why launchd's times are off, or None. launchd reads the time zone once, at boot, and keeps
-    it: after the Mac's zone changes (Location Services moves it when traveling), every
-    StartCalendarInterval fires on the old zone's clock until the next restart. Reinstalling
+def zone_change():
+    """Epoch of the time zone change launchd missed, or None. launchd reads the time zone once, at
+    boot, and keeps it: after the Mac's zone changes (Location Services moves it when traveling),
+    every StartCalendarInterval fires on the old zone's clock until the next restart. Reinstalling
     the plists doesn't help. $JOB_ZONE_CHANGED and $JOB_BOOT_TIME stand in for tests."""
     if SCHEDULER != "launchd" and not os.environ.get("JOB_BOOT_TIME"):
         return None
@@ -924,7 +937,13 @@ def stale_clock():
         booted = float(re.search(r"(\d+)", boot)[1])
     except (OSError, ValueError, TypeError):
         return None
-    if changed <= booted:
+    return int(changed) if changed > booted else None
+
+
+def stale_clock():
+    """Why launchd's times are off, or None (see zone_change)."""
+    changed = zone_change()
+    if changed is None:
         return None
     return (f"the time zone changed at {time.strftime('%a %b %-d %H:%M', time.localtime(changed))}, after this Mac "
             "started, and launchd keeps the zone it booted with: scheduled jobs fire on the old zone's clock "
@@ -969,12 +988,15 @@ def last_outcome(name, lines):
     return out
 
 
-def job_status(job, last, lines=()):
+def job_status(job, last, lines=(), offset=0):
+    """offset: seconds launchd fires late (clock_offset), added to next so it says when the job fires.
+    next_scheduled stays the schedule's own time."""
     sched = job.get("schedule")
     loaded = scheduler().loaded(job["name"], "job")
+    due = next_run(sched, time.time() - offset) if sched else None
     row = {"name": job["name"], "error": None, "agent": job["agent"], "repo": job["repo"],
            "times": times_of(sched) if sched else [], "weekdays": (sched or {}).get("weekdays") or [],
-           "next": next_run(sched) if sched else None, "loaded": loaded, "last": None,
+           "next": due + offset if due else None, "next_scheduled": due, "loaded": loaded, "last": None,
            "keep": job.get("outcome") == "keep", "outcome": last_outcome(job["name"], lines)}
     run_ = last.get(job["name"])
     if run_:
@@ -991,18 +1013,163 @@ def broken_row(item):
     row = {"name": item["name"], "error": item["error"], "loaded": scheduler().loaded(item["name"], item["kind"])}
     if item["kind"] == "hook":
         return row | {"title": item["name"].replace("-", " ").capitalize(), "interval": 0, "last_check": None, "last_trigger": None}
-    return row | {"agent": "", "repo": "", "times": [], "weekdays": [], "next": None, "last": None,
-                  "keep": False, "outcome": None}
+    return row | {"agent": "", "repo": "", "times": [], "weekdays": [], "next": None, "next_scheduled": None,
+                  "last": None, "keep": False, "outcome": None}
 
 
 def status():
     lines = run_lines()
     last = last_runs(lines)
     items = all_items()
-    jobs = [broken_row(i) if "error" in i else job_status(i, last, lines) for i in items if i["kind"] == "job"]
+    offset = clock_offset(lines, items)
+    jobs = [broken_row(i) if "error" in i else job_status(i, last, lines, (offset or {}).get("seconds", 0))
+            for i in items if i["kind"] == "job"]
     hooks = [broken_row(i) if "error" in i else hook_status(i) for i in items if i["kind"] == "hook"]
     print(json.dumps({"ok": True, "machine": machine.name(), "paused": paused(), "clock": stale_clock(),
-                      "jobs": jobs, "hooks": hooks}))
+                      "clock_offset": offset, "jobs": jobs, "hooks": hooks}))
+
+
+# ---- records: offset, missed slots, skips -----------------------------------
+
+LATE, MISSED, EARLY = 20 * 60, 90 * 60, 10 * 60  # a start counts for a slot from 10 min early to 90 min late
+
+
+def slots(sched, start, end):
+    """Every scheduled start between start and end (epochs), in local time."""
+    out, days = [], sched.get("weekdays")
+    day = time.localtime(start)
+    y, m, d = day.tm_year, day.tm_mon, day.tm_mday
+    while True:
+        noon = time.mktime((y, m, d, 12, 0, 0, 0, 0, -1))
+        if noon - 43200 > end:
+            return sorted(out)
+        lt = time.localtime(noon)
+        if not days or (lt.tm_wday + 1) in days:
+            for t in times_of(sched):
+                h, mi = (int(x) for x in t.split(":"))
+                at = int(time.mktime((y, m, d, h, mi, 0, 0, 0, -1)))
+                if start <= at <= end:
+                    out.append(at)
+        nxt = time.localtime(noon + 86400)
+        y, m, d = nxt.tm_year, nxt.tm_mon, nxt.tm_mday
+
+
+def nearest_slot(sched, ts, within=6 * 3600):
+    near = slots(sched, ts - within, ts + within)
+    return min(near, key=lambda s: abs(ts - s)) if near else None
+
+
+def clock_offset(lines=None, items=None, now=None, days=7):
+    """{"seconds", "median", "samples", "since"} when launchd kept an old time zone (zone_change) and the
+    last `days` of scheduled fires show how late it runs jobs, else None. Each start or paused skip
+    is compared with its job's nearest slot after the zone change; runs launchd started (via) are
+    used when there are any, and the median is rounded to 15 minutes, the step time zones move in."""
+    changed = zone_change()
+    if changed is None:
+        return None
+    now = now or time.time()
+    lines = run_lines() if lines is None else lines
+    scheds = {i["name"]: i["schedule"] for i in (all_items() if items is None else items)
+              if i.get("kind") == "job" and i.get("schedule") and "error" not in i}
+    fires = [r for r in lines if r["job"] in scheds and r["ts"] >= max(changed, now - days * 86400)
+             and (is_start(r) or r.get("skipped"))]
+    fires = [r for r in fires if r.get("via") == "schedule"] or fires
+    diffs = []
+    for r in fires:
+        slot = nearest_slot(scheds[r["job"]], r["ts"])
+        if slot is not None and slot >= changed:
+            diffs.append(r["ts"] - slot)
+    if not diffs:
+        return None
+    median = statistics.median(diffs)
+    return {"seconds": int(round(median / 900) * 900), "median": int(median), "samples": len(diffs), "since": changed}
+
+
+def stamp(ts):
+    return time.strftime("%a %b %-d %H:%M", time.localtime(ts))
+
+
+def hhmm(ts):
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def missed(days=7, now=None):
+    """Every installed job's scheduled slots over the last `days`, judged against runs.jsonl: no start
+    within 90 minutes, a start more than 20 minutes late, a skip, and runs whose completion line is
+    due but missing. Reads only (hc get, to leave a run that's still going alone)."""
+    now = int(now or time.time())
+    start = now - days * 86400
+    lines, items = run_lines(), {i["name"]: i for i in all_items()}
+    offset = clock_offset(lines, list(items.values()), now)
+    shift, changed = (offset["seconds"], offset["since"]) if offset else (0, None)
+    found, checked = [], []
+    for name, kind in scheduler().installed():
+        if kind != "job":
+            continue
+        job = items.get(name)
+        if not job or "error" in job:
+            found.append({"job": name, "kind": "broken", "detail": job["error"] if job else "no definition on this machine"})
+            continue
+        sched = job.get("schedule")
+        if not sched:
+            continue
+        checked.append(name)
+        # Slots before the schedule file was written weren't scheduled yet (a refresh rewrites it too).
+        since = max(start, scheduler().written(name, "job") or start)
+        mine = [r for r in lines if r["job"] == name]
+        starts = sorted(r["ts"] for r in mine if is_start(r))
+        skips = [r for r in mine if r.get("skipped")]
+        used = set()
+        for slot in slots(sched, since, now):
+            due = slot + (shift if changed is not None and slot >= changed else 0)
+            item = {"job": name, "slot": slot, "due": due}
+            began = next((s for s in starts if s not in used and due - EARLY <= s <= due + MISSED), None)
+            if began is not None:
+                used.add(began)
+                if began > due + LATE:
+                    found.append(item | {"kind": "late", "started": began,
+                                         "detail": f"started {(began - due) // 60} min late, at {hhmm(began)}"
+                                                   + (f" (due {hhmm(due)} with the offset)" if due != slot else "")})
+                continue
+            skip = next((r for r in skips if due - EARLY <= r["ts"] <= due + MISSED), None)
+            if skip:
+                found.append(item | {"kind": "skipped", "reason": skip["skipped"], "by": skip.get("by"),
+                                     "detail": f"skipped: {skip['skipped']}" + (f" (by {skip['by']})" if skip.get("by") else "")})
+            elif due + MISSED < now:
+                found.append(item | {"kind": "missed", "detail": "no start within 90 minutes"})
+        # A run whose completion line is due: its start line says so, or (before engines wrote
+        # expect) its job has close_when_done and it started after completion lines began.
+        ended = {(r.get("session"), r["ts"]) for r in mine if r.get("status")}
+        for r in mine:
+            if not is_start(r) or r["ts"] < start or (r["session"], r["ts"]) in ended:
+                continue
+            due_kind = r.get("expect") or ("close" if job.get("close_when_done") and r["ts"] >= COMPLETION_SINCE else None)
+            if not due_kind or now - r["ts"] < 3600:
+                continue
+            info = hc("get", r["session"], check=False)
+            if info.get("state") == "live" and (info.get("status") or {}).get("state") in ("working", "blocked"):
+                continue  # still going
+            found.append({"job": name, "kind": "no-completion", "session": r["session"], "started": r["ts"],
+                          "detail": f"{r['session']} has no completion line"})
+    return {"ok": True, "days": days, "from": start, "to": now, "clock": stale_clock(), "offset": offset,
+            "jobs": checked, "items": sorted(found, key=lambda i: (i.get("slot") or i.get("started") or 0, i["job"]))}
+
+
+def print_missed(report):
+    off = report["offset"]
+    if off:
+        late = off["seconds"] // 60
+        print(f"offset: launchd fires jobs {abs(late)} min {'late' if late >= 0 else 'early'} (median of {off['samples']} "
+              f"fires since the time zone changed {stamp(off['since'])}). Slots below are judged against it "
+              "until you restart the Mac.")
+    elif report["clock"]:
+        print(f"clock: {report['clock']}. No fires since then to measure the offset.")
+    for i in report["items"]:
+        when = stamp(i["slot"]) if "slot" in i else stamp(i["started"]) if "started" in i else ""
+        print(f"{i['job']:<24} {i['kind']:<13} {when:<17} {i['detail']}")
+    counts = {k: sum(i["kind"] == k for i in report["items"]) for k in ("missed", "late", "skipped", "no-completion")}
+    print(f"{len(report['jobs'])} jobs over {report['days']} days: {counts['missed']} missed, {counts['late']} late, "
+          f"{counts['skipped']} skipped, {counts['no-completion']} without a completion line")
 
 
 REFRESH_DRIFT, REFRESH_FAILED = 3, 4
@@ -1081,6 +1248,9 @@ def main():
     for name in ("unit", "install", "uninstall"):
         sub.add_parser(name).add_argument("name")
     sub.add_parser("refresh").add_argument("--check", action="store_true", help="report, change nothing")
+    m = sub.add_parser("missed", help="scheduled slots with no start, late starts, skips and lost completion lines")
+    m.add_argument("--days", type=int, default=7, help="how far back to look (default 7)")
+    m.add_argument("--json", action="store_true", help="one JSON object")
     args = p.parse_args()
 
     if args.cmd == "list":
@@ -1111,6 +1281,18 @@ def main():
         print(json.dumps({"ok": True, "paused": paused()}))
     elif args.cmd == "refresh":
         refresh(args.check)
+    elif args.cmd == "missed":
+        # Exit 0 always: what it finds is a report, not a failure. A crash is reported the same way.
+        try:
+            report = missed(max(1, args.days))
+        except Exception as exc:  # noqa: BLE001
+            report = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        if args.json:
+            print(json.dumps(report))
+        elif report["ok"]:
+            print_missed(report)
+        else:
+            print(f"job missed: {report['error']}")
     elif args.cmd == "unit":
         for path, body in scheduler().units(load(args.name)).items():
             print(f"# {path}")

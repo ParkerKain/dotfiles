@@ -52,6 +52,13 @@ function schedule(job) {
   return `${times} ${days}`;
 }
 
+// With a measured offset, Next already shows when jobs fire; say so in a line instead of the long why.
+function clockNote(clock, offset) {
+  if (!offset?.seconds) return `Schedules are off: ${clock}`;
+  const min = Math.round(Math.abs(offset.seconds) / 60);
+  return `Jobs fire ${min} min ${offset.seconds > 0 ? "late" : "early"} until you restart the Mac (launchd kept the old time zone). Next shows when they fire.`;
+}
+
 export default class Jobs extends View {
   init(_props, cx) {
     this.jobs = []; this.hooks = []; this.paused = null; this.error = null; this.loading = false; this.starting = null;
@@ -82,7 +89,7 @@ export default class Jobs extends View {
         try { data = JSON.parse(r.stdout); } catch { throw new Error(r.stderr.trim().split("\n").pop() || `job status exited ${r.code}`); }
         if (!data.ok) throw new Error(r.stderr.trim() || "job status failed");
         // A failing hook script shows its error on its own row without hiding the others.
-        this.jobs = data.jobs; this.hooks = data.hooks ?? []; this.paused = data.paused ?? null; this.clock = data.clock ?? null; this.error = null;
+        this.jobs = data.jobs; this.hooks = data.hooks ?? []; this.paused = data.paused ?? null; this.clock = data.clock ?? null; this.clockOffset = data.clock_offset ?? null; this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
       this.loading = false;
       cx.notify();
@@ -255,7 +262,7 @@ export default class Jobs extends View {
       .when(this.paused, (el) => el.child(div().px(12).py(8).border_b(1).border_color(t.border).text_color(t.blocked)
         .child(`Paused${this.paused.by === "demo" ? " for demo" : ""} since ${day(this.paused.ts, now)} ${clock(this.paused.ts)} · scheduled jobs and hooks skip until ${this.paused.until ? `${day(this.paused.until, now)} ${clock(this.paused.until)} or you resume` : this.paused.by === "demo" ? "you leave Demo or resume" : "you resume"}`)))
       .when(this.clock, (el) => el.child(div().px(12).py(8).border_b(1).border_color(t.border).text_color(t.blocked)
-        .child(`Schedules are off: ${this.clock}`)))
+        .child(clockNote(this.clock, this.clockOffset))))
       .when(this.error, (el) => el.child(div().p(10).text_color(t.blocked).child(this.error)))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(6)
         .child(div().p(4).font_semibold().text_color(t.foreground).child(`Jobs · ${this.jobs.length}`))
