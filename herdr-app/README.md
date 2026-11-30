@@ -86,10 +86,9 @@ To enable **Codex Personal** on the Mac's usage limits, put Omarchy's machine na
 
 ## Tests
 
-Run these from `herdr-app/`. The Python tests need a Python with `tomllib` (3.11 or newer), which is Homebrew's on the Mac and the system one on Omarchy. Discovery picks up new test files, and `node --test` finds both `test/*.test.cjs` and the usage-limits tests.
+`test/run` runs every herdr-app check and prints one PASS or FAIL line per step: both Python test discoveries (`test/*_test.py` and `mods/revive`), `node --test` (which finds `test/*.test.cjs` and the usage-limits tests), a syntax check of every mod module, and ruff over the whole repo with the rules in `../ruff.toml`. It finds a Python with `tomllib` (3.11 or newer) itself, and writes nothing into the repo. `agent-wt merge` runs it before it fast-forwards main, and `kit-doctor` runs it too.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 /opt/homebrew/bin/python3 -m unittest discover -s test -p '*_test.py'
-PYTHONDONTWRITEBYTECODE=1 /opt/homebrew/bin/python3 -m unittest discover -s mods/revive -p 'test_*.py'
-node --test
+herdr-app/test/run
 ```
+

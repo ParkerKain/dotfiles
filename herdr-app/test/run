@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Every herdr-app test and static check: both Python test discoveries, node --test, a syntax check of
+# every mod module, and ruff over the whole repo. Prints one PASS or FAIL line per step and exits 1 if
+# any step fails. agent-wt merge and kit-doctor run this. Writes nothing into the repo.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+export PYTHONDONTWRITEBYTECODE=1
+logs="$(mktemp -d "${TMPDIR:-/tmp}/herdr-test.XXXXXX")"
+fail=0
+
+step() { # step <name> <command...>
+  local name=$1 t0=$SECONDS; shift
+  if "$@" >"$logs/$name.log" 2>&1; then
+    echo "PASS $name ($((SECONDS - t0))s)"
+  else
+    echo "FAIL $name ($((SECONDS - t0))s), log: $logs/$name.log"
+    tail -n 25 "$logs/$name.log" | sed 's/^/    /'
+    fail=1
+  fi
+}
+
+# A Python with tomllib (3.11+): Homebrew's on the Mac, the system one on Omarchy.
+PY=
+for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+  if "$candidate" -c 'import tomllib' >/dev/null 2>&1; then PY=$candidate; break; fi
+done
+if [ -z "$PY" ]; then
+  echo "FAIL python, no Python 3.11 or newer found (tomllib)"
+  fail=1
+else
+  step python "$PY" -m unittest discover -s test -p '*_test.py'
+  step revive "$PY" -m unittest discover -s mods/revive -p 'test_*.py'
+fi
+step node node --test
+
+# node --check passes an ES module with a syntax error; reading it as module input on stdin catches it.
+esm_check() {
+  local f bad=0
+  while IFS= read -r f; do
+    node --input-type=module --check <"$f" || { echo "syntax error: $f"; bad=1; }
+  done < <(git ls-files 'mods/*.js' 'lib/*.js' | grep -v '/test/')
+  return $bad
+}
+step js esm_check
+step ruff uvx ruff check --no-cache ..
+exit $fail
