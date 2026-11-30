@@ -609,7 +609,7 @@ export default class SessionLauncher extends View {
           .overflow_hidden().border_1().border_color(lit ? t.accent : alpha(t.border, 0.6)).bg(t.raised)
           .opacity(shimmer || lit || !picked ? 1 : 0.6)
           .when(shimmer, el => el.loop("opacity", { from: 0.3, to: 1, period: 1100 + i * 190 }))
-          .child(div().id(`chip-glow-${i}`).absolute().top(0).left(0).size_full().bg(alpha(t.accent, 0.2))
+          .child(div().id(`chip-glow-${i}`).absolute().top(0).left(0).size_full().rounded(999).bg(alpha(t.accent, 0.2))
             .opacity(lit ? 1 : 0).transition("opacity", { duration: 260, easing: "ease-out" }))
           .when(lit, el => el.child(div().id(`chip-dot-${i}`).relative().w(6).h(6).rounded(3).bg(t.accent)
             .when(!settled, d => d.loop("opacity", { from: 0.3, to: 1, period: 900 }))))
