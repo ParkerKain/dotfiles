@@ -99,7 +99,9 @@ export default class RemoteSession extends View {
     if (this.phase !== "ready" || !this.folder) return;
     const agent = this.agent;
     // Codex must run without its shared daemon in Herdr, or hc can't nest its children.
-    const argv = agent && !agent.shell ? [...agent.run, ...(agent.key === "codex" ? ["--no-daemon"] : [])] : undefined;
+    // knownAgents usually includes --no-daemon already, and Codex rejects it twice.
+    const noDaemon = agent?.key === "codex" && !agent.run.includes("--no-daemon") ? ["--no-daemon"] : [];
+    const argv = agent && !agent.shell ? [...agent.run, ...noDaemon] : undefined;
     const task = this.message.value().trim();
     run("space.new", { name: this.folder.name, folder: this.folder.folder, machine: this.target.machine,
       ...(argv ? { argv } : {}), ...(task && argv ? { task } : {}) });
