@@ -109,24 +109,24 @@ export default class RemoteSession extends View {
   render() {
     const t = theme();
     const key = (k) => div().px(5).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).child(k);
-    const chip = (id, label, selected, onClick) => h_flex().id(id).items_center().cursor_pointer().px(10).py(4).rounded(7)
+    const chip = (id, label, selected, onClick) => h_flex().id(id).items_center().cursor_pointer().px(12).py(6).rounded(8)
       .border_1().border_color(selected ? t.accent : t.border).bg(selected ? t.hover : t.raised)
-      .text_size(13).text_color(selected ? t.foreground : t.muted)
+      .text_size(14).text_color(selected ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).child(label).on_click((_e, cx) => { onClick(); cx.notify(); });
     const button = (id, label, onClick) => div().id(id).cursor_pointer().px(10).py(4).rounded(6).border_1()
       .border_color(t.border).bg(t.raised).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
       .child(label).on_click((_e, cx) => onClick(cx));
-    const section = (label, body) => v_flex().gap(6)
-      .child(div().text_size(11).text_color(t.dim).child(label))
-      .child(h_flex().flex_wrap().gap(6).children(body));
+    const section = (label, body) => v_flex().gap(8)
+      .child(div().text_size(12).text_color(t.dim).child(label))
+      .child(h_flex().flex_wrap().gap(8).children(body));
 
     const title = h_flex().items_center().justify_between()
-      .child(div().text_size(15).text_color(t.foreground).child(`New ${this.target?.label ?? "Omarchy"} session`))
+      .child(div().text_size(18).text_color(t.foreground).child(`New ${this.target?.label ?? "Omarchy"} session`))
       .child(h_flex().items_center().gap(5).text_size(11).text_color(t.dim)
         .when(this.phase === "ready", el => el.child(key("↵")).child("start"))
         .child(key("esc")).child("close"));
 
-    const root = v_flex().id("remote-session").track_focus(this.handle).w_full().h_full().px(16).py(14).gap(12).bg(t.popover)
+    const root = v_flex().id("remote-session").track_focus(this.handle).w_full().h_full().px(24).py(20).gap(18).bg(t.popover)
       .on_key_down((e, cx) => {
         if (e.key === "escape") { this.close(); cx.stop_propagation(); }
         if (e.key === "enter" && this.phase === "ready") { this.start(cx); cx.stop_propagation(); }
@@ -135,12 +135,12 @@ export default class RemoteSession extends View {
 
     if (this.phase === "error") {
       return root
-        .child(div().text_size(13).text_color(t.blocked).child(this.error))
+        .child(div().text_size(14).text_color(t.blocked).child(this.error))
         .child(h_flex().gap(8).child(button("retry", "Try again", cx => this.connect(cx))));
     }
     if (this.phase !== "ready") {
       return root
-        .child(div().text_size(13).text_color(t.working).child(this.status))
+        .child(div().text_size(14).text_color(t.working).child(this.status))
         .when(Boolean(this.login), el => el
           .child(div().text_size(11).text_color(t.dim).child(this.login))
           .child(h_flex().gap(8).child(button("reopen", "Open sign-in again", () => openLink(this.login)))));
@@ -150,8 +150,8 @@ export default class RemoteSession extends View {
         chip(`folder-${f.folder}`, f.name, this.folder === f, () => { this.folder = f; }))))
       .child(section("Agent", this.agents.map(a =>
         chip(`agent-${a.key}`, a.name, this.agent === a, () => { this.agent = a; }))))
-      .child(h_flex().items_center().gap(10).px(10).py(7).rounded(8).border_1().border_color(t.input).bg(t.background)
+      .child(h_flex().items_center().gap(10).px(12).py(10).rounded(8).border_1().border_color(t.input).bg(t.background)
         .child(div().text_size(15).text_color(t.accent).child("❯"))
-        .child(div().flex_1().text_size(14).child(Input.new(this.message))));
+        .child(div().flex_1().text_size(15).child(Input.new(this.message))));
   }
 }
