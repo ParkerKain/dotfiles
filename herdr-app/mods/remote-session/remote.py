@@ -5,7 +5,10 @@ mode, so after each check period an ssh connection waits on a browser login inst
 connecting, and Herdr shows the machine as unreachable. `probe` reports that login link so
 the dialog can open it and wait, and `folders` lists the remote repos once ssh works.
 
-Usage: remote.py target | probe | wait | reconnect | folders
+`codex-models` reads the remote's Codex model cache, because Omarchy's Codex account can
+offer different models than this machine's.
+
+Usage: remote.py target | probe | wait | reconnect | folders | codex-models
 Each prints one JSON object.
 """
 import json
@@ -138,6 +141,38 @@ def folders(ssh, s, run=subprocess.run):
     return [{"name": Path(p).name, "folder": p} for p in paths]
 
 
+def codex_models(text):
+    """The newest model in each Codex family, in Codex's menu order, as the dialog's model chips.
+
+    Mirrors codexModels() in the session launcher. Returns [] when the cache is missing or unreadable.
+    """
+    try:
+        models = json.loads(text or "").get("models")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(models, list):
+        return []
+    listed = sorted((m for m in models if isinstance(m, dict) and m.get("slug") and m.get("visibility") == "list"),
+                    key=lambda m: m.get("priority", 999))
+    families, out = set(), []
+    for m in listed:
+        family = m["slug"].split("-")[-1]
+        if family in families:
+            continue
+        families.add(family)
+        named = re.fullmatch(r"gpt-([\d.]+)-([a-z]+)", m["slug"], re.IGNORECASE)
+        efforts = [lvl.get("effort") for lvl in m.get("supported_reasoning_levels") or [] if isinstance(lvl, dict) and lvl.get("effort")]
+        out.append({"id": m["slug"], "name": f"{named[2].capitalize()} {named[1]}" if named else m.get("display_name", m["slug"]),
+                    **({"efforts": efforts} if efforts else {})})
+    return out[:9]
+
+
+def remote_codex_models(ssh, run=subprocess.run):
+    result = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ssh, 'cat "$HOME/.codex/models_cache.json"'],
+                 capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    return codex_models(result.stdout if result.returncode == 0 else "")
+
+
 if __name__ == "__main__":
     try:
         action = sys.argv[1]
@@ -151,6 +186,8 @@ if __name__ == "__main__":
             print(json.dumps(reconnect(target()["machine"])))
         elif action == "folders":
             print(json.dumps(folders(target()["ssh"], settings())))
+        elif action == "codex-models":
+            print(json.dumps(remote_codex_models(target()["ssh"])))
         else:
             raise SystemExit("Unknown action")
     except SystemExit as error:

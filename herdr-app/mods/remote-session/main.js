@@ -14,6 +14,40 @@ const PYTHONS = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3
 const MAX_FOLDERS = 8;
 // Agents offered here, in order, when the remote has them. A plain shell is always offered.
 const AGENTS = ["codex", "claude", "pi"];
+// Models offered per agent, first is the default, as in the session launcher.
+// Claude uses the CLI's family aliases. Codex's list is replaced by the remote's model cache when it reads.
+const MODELS = {
+  claude: [
+    { id: "opus", name: "Opus" },
+    { id: "sonnet", name: "Sonnet" },
+    { id: "fable", name: "Fable" },
+    { id: "haiku", name: "Haiku" }
+  ],
+  codex: [
+    { id: "gpt-6.2-sol", name: "Sol 6.2" },
+    { id: "gpt-6.2-astra", name: "Astra 6.2" },
+    { id: "gpt-6.1-terra", name: "Terra 6.1" },
+    { id: "gpt-6-luna", name: "Luna 6", efforts: ["low", "medium", "high", "xhigh", "max"] }
+  ]
+};
+const EFFORTS = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["low", "medium", "high", "xhigh", "max", "ultra"]
+};
+const DEFAULT_EFFORT = "medium";
+const effortsFor = (key, model) => model.efforts ?? EFFORTS[key];
+const defaultChoice = (key, models) => {
+  const model = models[0];
+  const efforts = effortsFor(key, model);
+  return { model, effort: efforts.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : efforts[0] };
+};
+// The flags that start each agent CLI on the chosen model and effort.
+function modelFlags(key, choice) {
+  if (!choice) return [];
+  if (key === "claude") return ["--model", choice.model.id, "--effort", choice.effort];
+  if (key === "codex") return ["-m", choice.model.id, "-c", `model_reasoning_effort=${choice.effort}`];
+  return [];
+}
 
 const openLink = url => exec(appWindow()?.platform === "linux" ? "xdg-open" : "open", [url]).catch(() => null);
 
@@ -45,6 +79,9 @@ export default class RemoteSession extends View {
     this.folder = null;
     this.agents = [];
     this.agent = null;
+    // Model and effort per agent, so switching agents keeps each one's choice.
+    this.modelLists = { ...MODELS };
+    this.choices = { claude: defaultChoice("claude", MODELS.claude), codex: defaultChoice("codex", MODELS.codex) };
     this.message = InputState.new({ placeholder: "First message (optional)" });
     this.message.on("submit", (_e, cx) => this.start(cx));
     if (checking()) return;
@@ -76,10 +113,15 @@ export default class RemoteSession extends View {
       this.set(cx, { phase: "connecting", login: "", status: `Connecting Herdr to ${target.label}…` });
       const herdr = await helper("reconnect", 60000);
       if (herdr.error) return this.fail(cx, herdr.error);
-      const [folders, agents] = await Promise.all([
+      const [folders, agents, codexModels] = await Promise.all([
         helper("folders"),
-        knownAgents({ on: target.machine }).catch(() => [])
+        knownAgents({ on: target.machine }).catch(() => []),
+        helper("codex-models")
       ]);
+      if (Array.isArray(codexModels) && codexModels.length) {
+        this.modelLists = { ...this.modelLists, codex: codexModels };
+        this.choices = { ...this.choices, codex: defaultChoice("codex", codexModels) };
+      }
       if (folders.error) return this.fail(cx, folders.error);
       const offered = AGENTS.map(key => agents.find(a => a.key === key && a.installed)).filter(Boolean);
       const shell = agents.find(a => a.shell && a.installed);
@@ -89,6 +131,14 @@ export default class RemoteSession extends View {
         agents: list, agent: list[0] ?? null });
       this.message.focus();
     });
+  }
+
+  // Keeps the effort when the new model offers it, otherwise falls back to medium.
+  pickModel(key, model) {
+    const efforts = effortsFor(key, model);
+    const effort = efforts.includes(this.choices[key].effort) ? this.choices[key].effort
+      : efforts.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : efforts[0];
+    this.choices[key] = { model, effort };
   }
 
   fail(cx, error) {
@@ -101,7 +151,7 @@ export default class RemoteSession extends View {
     // Codex must run without its shared daemon in Herdr, or hc can't nest its children.
     // knownAgents usually includes --no-daemon already, and Codex rejects it twice.
     const noDaemon = agent?.key === "codex" && !agent.run.includes("--no-daemon") ? ["--no-daemon"] : [];
-    const argv = agent && !agent.shell ? [...agent.run, ...noDaemon] : undefined;
+    const argv = agent && !agent.shell ? [...agent.run, ...noDaemon, ...modelFlags(agent.key, this.choices[agent.key])] : undefined;
     const task = this.message.value().trim();
     run("space.new", { name: this.folder.name, folder: this.folder.folder, machine: this.target.machine,
       ...(argv ? { argv } : {}), ...(task && argv ? { task } : {}) });
@@ -147,11 +197,18 @@ export default class RemoteSession extends View {
           .child(div().text_size(11).text_color(t.dim).child(this.login))
           .child(h_flex().gap(8).child(button("reopen", "Open sign-in again", () => openLink(this.login)))));
     }
+    const agentKey = this.agent?.key;
+    const choice = this.choices[agentKey];
     return root
       .child(section("Folder", this.folders.map(f =>
         chip(`folder-${f.folder}`, f.name, this.folder === f, () => { this.folder = f; }))))
       .child(section("Agent", this.agents.map(a =>
         chip(`agent-${a.key}`, a.name, this.agent === a, () => { this.agent = a; }))))
+      .when(Boolean(choice), el => el
+        .child(section("Model", this.modelLists[agentKey].map(m =>
+          chip(`model-${m.id}`, m.name, choice.model.id === m.id, () => { this.pickModel(agentKey, m); }))))
+        .child(section("Effort", effortsFor(agentKey, choice.model).map(e =>
+          chip(`effort-${e}`, e, choice.effort === e, () => { this.choices[agentKey] = { ...choice, effort: e }; })))))
       .child(h_flex().items_center().gap(10).px(12).py(10).rounded(8).border_1().border_color(t.input).bg(t.background)
         .child(div().text_size(15).text_color(t.accent).child("❯"))
         .child(div().flex_1().text_size(15).child(Input.new(this.message))));
