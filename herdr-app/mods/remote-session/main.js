@@ -1,0 +1,157 @@
+// remote-session: New Omarchy session (Cmd+Alt+N). Omarchy's Tailscale SSH runs in check mode,
+// so after each check period ssh waits on a browser sign-in and Herdr shows the machine as
+// unreachable. This dialog probes ssh, opens the sign-in link and waits on it, reconnects Herdr,
+// then offers Omarchy's folders and agents and opens the session in a new space there.
+// The dialog stays open while it waits, because closing an overlay ends the mod's script.
+// remote.py does the ssh work. The machine comes from this machine's manifest ([remote]).
+import { View, div } from "gpui-kit";
+import { h_flex, v_flex, InputState, Input } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, knownAgents, props, run, theme, window as appWindow } from "herdr";
+
+const HELPER = `${appHome()}/mods/remote-session/remote.py`;
+// A Python with tomllib (3.11+): Homebrew's on the Mac, the system one on Linux.
+const PYTHONS = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3"];
+const MAX_FOLDERS = 8;
+// Agents offered here, in order, when the remote has them. A plain shell is always offered.
+const AGENTS = ["codex", "claude", "pi"];
+
+const openLink = url => exec(appWindow()?.platform === "linux" ? "xdg-open" : "open", [url]).catch(() => null);
+
+async function helper(action, timeout = 30000) {
+  let lastError = "";
+  for (const py of PYTHONS) {
+    try {
+      const r = await exec(py, [HELPER, action], { timeout });
+      const body = JSON.parse(r.stdout.trim().split("\n").pop() || "{}");
+      if (r.code !== 0 && !body.error) body.error = r.stderr.trim().split("\n").pop() || `remote.py ${action} failed`;
+      if (/tomllib/.test(body.error ?? "")) { lastError = body.error; continue; }
+      return body;
+    } catch (error) {
+      lastError = String(error?.message ?? error);
+    }
+  }
+  return { error: lastError || "No Python 3.11 found." };
+}
+
+export default class RemoteSession extends View {
+  init(_props, cx) {
+    this.handle = cx.focus_handle();
+    this.phase = "checking";  // checking | login | connecting | ready | starting | error
+    this.status = "Checking Omarchy…";
+    this.error = "";
+    this.login = "";
+    this.target = null;
+    this.folders = [];
+    this.folder = null;
+    this.agents = [];
+    this.agent = null;
+    this.message = InputState.new({ placeholder: "First message (optional)" });
+    this.message.on("submit", (_e, cx) => this.start(cx));
+    if (checking()) return;
+    this.connect(cx);
+  }
+
+  set(cx, fields) {
+    Object.assign(this, fields);
+    cx.notify();
+  }
+
+  close() {
+    closeOverlay(props().overlay);
+  }
+
+  connect(cx) {
+    this.set(cx, { phase: "checking", status: "Checking Omarchy…", error: "", login: "" });
+    cx.spawn(async cx => {
+      const target = await helper("target");
+      if (target.error) return this.fail(cx, target.error);
+      this.set(cx, { target, status: `Checking ${target.label}…` });
+      let probe = await helper("probe");
+      if (probe.login) {
+        openLink(probe.login);
+        this.set(cx, { phase: "login", login: probe.login, status: "Sign in to Tailscale in your browser. This waits up to 5 minutes." });
+        probe = await helper("wait", 310000);
+      }
+      if (probe.error) return this.fail(cx, probe.error);
+      this.set(cx, { phase: "connecting", login: "", status: `Connecting Herdr to ${target.label}…` });
+      const herdr = await helper("reconnect", 60000);
+      if (herdr.error) return this.fail(cx, herdr.error);
+      const [folders, agents] = await Promise.all([
+        helper("folders"),
+        knownAgents({ on: target.machine }).catch(() => [])
+      ]);
+      if (folders.error) return this.fail(cx, folders.error);
+      const offered = AGENTS.map(key => agents.find(a => a.key === key && a.installed)).filter(Boolean);
+      const shell = agents.find(a => a.shell && a.installed);
+      const list = [...offered, ...(shell ? [shell] : [])];
+      const preferred = folders.find(f => f.folder.endsWith(target.default_folder.replace(/^~/, ""))) ?? folders[0] ?? null;
+      this.set(cx, { phase: "ready", status: "", folders: folders.slice(0, MAX_FOLDERS), folder: preferred,
+        agents: list, agent: list[0] ?? null });
+      this.message.focus();
+    });
+  }
+
+  fail(cx, error) {
+    this.set(cx, { phase: "error", error: String(error), status: "" });
+  }
+
+  start(cx) {
+    if (this.phase !== "ready" || !this.folder) return;
+    const agent = this.agent;
+    // Codex must run without its shared daemon in Herdr, or hc can't nest its children.
+    const argv = agent && !agent.shell ? [...agent.run, ...(agent.key === "codex" ? ["--no-daemon"] : [])] : undefined;
+    const task = this.message.value().trim();
+    run("space.new", { name: this.folder.name, folder: this.folder.folder, machine: this.target.machine,
+      ...(argv ? { argv } : {}), ...(task && argv ? { task } : {}) });
+    this.close();
+  }
+
+  render() {
+    const t = theme();
+    const key = (k) => div().px(5).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).child(k);
+    const chip = (id, label, selected, onClick) => h_flex().id(id).items_center().cursor_pointer().px(10).py(4).rounded(7)
+      .border_1().border_color(selected ? t.accent : t.border).bg(selected ? t.hover : t.raised)
+      .text_size(13).text_color(selected ? t.foreground : t.muted)
+      .hover(s => s.bg(t.hover)).child(label).on_click((_e, cx) => { onClick(); cx.notify(); });
+    const button = (id, label, onClick) => div().id(id).cursor_pointer().px(10).py(4).rounded(6).border_1()
+      .border_color(t.border).bg(t.raised).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
+      .child(label).on_click((_e, cx) => onClick(cx));
+    const section = (label, body) => v_flex().gap(6)
+      .child(div().text_size(11).text_color(t.dim).child(label))
+      .child(h_flex().flex_wrap().gap(6).children(body));
+
+    const title = h_flex().items_center().justify_between()
+      .child(div().text_size(15).text_color(t.foreground).child(`New ${this.target?.label ?? "Omarchy"} session`))
+      .child(h_flex().items_center().gap(5).text_size(11).text_color(t.dim)
+        .when(this.phase === "ready", el => el.child(key("↵")).child("start"))
+        .child(key("esc")).child("close"));
+
+    const root = v_flex().id("remote-session").track_focus(this.handle).w_full().h_full().px(16).py(14).gap(12).bg(t.popover)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { this.close(); cx.stop_propagation(); }
+        if (e.key === "enter" && this.phase === "ready") { this.start(cx); cx.stop_propagation(); }
+      })
+      .child(title);
+
+    if (this.phase === "error") {
+      return root
+        .child(div().text_size(13).text_color(t.blocked).child(this.error))
+        .child(h_flex().gap(8).child(button("retry", "Try again", cx => this.connect(cx))));
+    }
+    if (this.phase !== "ready") {
+      return root
+        .child(div().text_size(13).text_color(t.working).child(this.status))
+        .when(Boolean(this.login), el => el
+          .child(div().text_size(11).text_color(t.dim).child(this.login))
+          .child(h_flex().gap(8).child(button("reopen", "Open sign-in again", () => openLink(this.login)))));
+    }
+    return root
+      .child(section("Folder", this.folders.map(f =>
+        chip(`folder-${f.folder}`, f.name, this.folder === f, () => { this.folder = f; }))))
+      .child(section("Agent", this.agents.map(a =>
+        chip(`agent-${a.key}`, a.name, this.agent === a, () => { this.agent = a; }))))
+      .child(h_flex().items_center().gap(10).px(10).py(7).rounded(8).border_1().border_color(t.input).bg(t.background)
+        .child(div().text_size(15).text_color(t.accent).child("❯"))
+        .child(div().flex_1().text_size(14).child(Input.new(this.message))));
+  }
+}
