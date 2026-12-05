@@ -16,7 +16,7 @@
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
     "cmd-shift-n": "mod.open:session-launcher",
-    "cmd-alt-n": "mod.open:remote-session",
+    "cmd-shift-h": "mod.open:remote-session",
     "cmd-shift-e": "mod.open:run-once",
     "cmd-shift-r": "mod.open:revive",
     "cmd-shift-i": "mod.open:diagnose-shortcut",

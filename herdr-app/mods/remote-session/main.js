@@ -1,4 +1,4 @@
-// remote-session: New Omarchy session (Cmd+Alt+N). Omarchy's Tailscale SSH runs in check mode,
+// remote-session: New Omarchy session (Cmd+Shift+H). Omarchy's Tailscale SSH runs in check mode,
 // so after each check period ssh waits on a browser sign-in and Herdr shows the machine as
 // unreachable. This dialog probes ssh, opens the sign-in link and waits on it, reconnects Herdr,
 // then offers Omarchy's folders and agents and opens the session in a new space there.

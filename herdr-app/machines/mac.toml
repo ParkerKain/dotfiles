@@ -23,7 +23,7 @@ layouts = ["Parker", "Demo"]
 screen = [3024, 1964]  # built-in display, px
 
 [remote]
-# The machine New Omarchy session (mods/remote-session, Cmd+Alt+N) starts sessions on: a manifest
+# The machine New Omarchy session (mods/remote-session, Cmd+Shift+H) starts sessions on: a manifest
 # name here, matched to `hc machine ls` by host. Its folders come from that manifest's [launcher].
 machine = "omarchy"
 
