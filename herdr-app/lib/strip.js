@@ -125,3 +125,12 @@ export function undoIndent(input, prev, content) {
   input.set_value(content);
   if (sel) input.set_selected_range({ start: back(sel.start), end: back(sel.end) });
 }
+// A textarea takes Cmd+Enter as its own Enter: it adds a new line and reports "submit" with
+// secondary set, and the key never reaches the view. Take that new line (and its indent) out again.
+export function undoNewline(input) {
+  const { end } = input.selected_range();
+  const m = /\n[ \t]*$/.exec(input.value().slice(0, end));
+  if (!m) return;
+  input.set_selected_range({ start: m.index, end });
+  input.replace("");
+}

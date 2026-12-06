@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, knownAgents, nextCommand, pickFolder, props, readTextFile, settings, theme, window as appWindow, writeTextFile } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
-import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, undoIndent, word } from "./strip.js";
+import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, undoIndent, undoNewline, word } from "./strip.js";
 
 // Prompt-driven session launcher (mod.open, Cmd+Shift+N). It is a command line that drops from
 // the top edge of the window: agent, model, effort and repo are slots in one sentence, with the
@@ -181,6 +181,13 @@ export default class SessionLauncher extends View {
       cx.notify();
     });
     this.input.on("paste_other", (_e, cx) => this.pasteImage(cx));
+    // Cmd+Enter in the request arrives here, not in onKey.
+    this.input.on("submit", (e, cx) => {
+      if (!e?.secondary) return;
+      undoNewline(this.input);
+      if (task) this.extra = this.input.value(); else this.text = this.input.value();
+      this.start(cx);
+    });
     const field = trackFocus(this.input);
     this.input.focus();
     holdKeyboard(cx, () => this.closing || this.leaving || this.handle.is_focused() || field.focused,

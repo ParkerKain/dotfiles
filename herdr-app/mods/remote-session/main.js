@@ -13,7 +13,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, knownAgents, props, run, settings, theme, window as appWindow } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
-import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, undoIndent, word, SLIDE_MS } from "./strip.js";
+import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, undoIndent, undoNewline, word, SLIDE_MS } from "./strip.js";
 
 const HELPER = `${appHome()}/mods/remote-session/remote.py`;
 // A Python with tomllib (3.11+): Homebrew's on the Mac, the system one on Linux.
@@ -130,6 +130,8 @@ export default class RemoteSession extends View {
     this.closing = false;
     this.handle.focus();
     const field = trackFocus(this.message);
+    // Cmd+Enter in the message arrives here, not in onKey.
+    this.message.on("submit", (e, cx) => { if (e?.secondary) { undoNewline(this.message); this.start(cx); } });
     holdKeyboard(cx, () => this.closing || this.handle.is_focused() || field.focused, () => this.takeKeyboard());
     if (checking()) return;
     cx.timer.after(30, cx => { this.shown = true; cx.notify(); });
