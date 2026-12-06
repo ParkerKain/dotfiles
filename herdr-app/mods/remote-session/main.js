@@ -10,10 +10,10 @@
 // Tab moves between slots, and Up and Down spin the focused slot like a drum, with its neighbors
 // ghosted above and below. The message is multi-line, so Enter there is a new line and Cmd+Enter starts.
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
+import { h_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, knownAgents, props, run, settings, theme, window as appWindow } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
-import { alpha } from "./color.js";
+import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, word, SLIDE_MS } from "./strip.js";
 
 const HELPER = `${appHome()}/mods/remote-session/remote.py`;
 // A Python with tomllib (3.11+): Homebrew's on the Mac, the system one on Linux.
@@ -73,14 +73,11 @@ async function helper(action, timeout = 30000) {
   return { error: lastError || "No Python 3.11 found." };
 }
 
-// The sentence row: 52px tall at rest, and five 26px rows while a slot spins.
-const STRIP_W = 860;
-const REST_H = 52, OPEN_H = 146, ROW_H = 26;
 // The message grows from 3 rows to 10 as it is written.
 const MESSAGE_ROWS = [3, 10];
-const SLIDE_MS = 180;
 // Slots in sentence order. The message comes last and has the keyboard when the strip opens.
 const SLOTS = ["agent", "model", "effort", "folder", "message"];
+const COLORS = t => ({ agent: t.ansi3, model: t.ansi6, effort: t.ansi13, folder: t.ansi2 });
 const tilde = folder => String(folder ?? "").replace(/^\/(home|Users)\/[^/]+/, "~");
 // A folder as the sentence shows it: the whole path when it is short, otherwise its last
 // folders behind an ellipsis, so the name that matters survives a narrow window.
@@ -93,24 +90,6 @@ function shortFolder(folder) {
   while (parts.length && out.length + parts.at(-1).length + 3 <= FOLDER_CHARS) out = `${parts.pop()}/${out}`;
   return `…/${out}`;
 }
-const slug = name => String(name ?? "").toLowerCase().replace(/\s+/g, "-");
-// How many neighbors a drum of n options shows above and below the choice without repeating one.
-// What changed between two strings: the inserted text and how many characters were removed.
-function diff(prev, next) {
-  let a = 0;
-  while (a < prev.length && a < next.length && prev[a] === next[a]) a++;
-  let b = 0;
-  const limit = Math.min(prev.length, next.length) - a;
-  while (b < limit && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
-  return { at: a, inserted: next.slice(a, next.length - b), removed: prev.length - a - b };
-}
-// True when an edit looks like the textarea's own Tab indent (a tab or a run of spaces in one go).
-// Tab moves to the next slot here, so that edit is undone.
-const isIndent = (prev, next) => {
-  const d = diff(prev, next);
-  return d.removed === 0 && /^(\t| {2,8})$/.test(d.inserted);
-};
-const ghosts = n => ({ above: Math.min(2, Math.floor((n - 1) / 2)), below: Math.min(2, Math.ceil((n - 1) / 2)) });
 
 export default class RemoteSession extends View {
   init(_props, cx) {
@@ -261,7 +240,7 @@ export default class RemoteSession extends View {
   spin(step, cx) {
     const o = this.options(this.slot);
     if (!o?.list.length) return;
-    o.set(o.list[(Math.max(0, o.at) + step + o.list.length) % o.list.length]);
+    o.set(turn(o.list, o.at, step));
     cx.notify();
   }
 
@@ -290,7 +269,12 @@ export default class RemoteSession extends View {
 
   onKey(e, cx) {
     const plain = !e.modifiers.platform && !e.modifiers.control && !e.modifiers.alt;
-    if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); return; }
+    // Esc on a slot goes back to the message. Esc there closes.
+    if (e.key === "escape") {
+      if (this.phase === "ready" && this.slot !== "message") this.focusSlot("message", cx); else this.dismiss(cx);
+      cx.stop_propagation();
+      return;
+    }
     if (this.phase === "error" && e.key === "enter") { this.connect(cx); cx.stop_propagation(); return; }
     if (this.phase !== "ready") return;
     // Enter is a new line in the message, so Cmd+Enter starts from there. On a slot, Enter starts too.
@@ -309,42 +293,12 @@ export default class RemoteSession extends View {
     cx.stop_propagation();
   }
 
-  // One slot of the sentence. At rest it is the choice in its color. While any slot spins, every
-  // slot is five rows tall so the choices stay on one line, and the focused one shows its neighbors.
-  slotView(t, name, color, open) {
+  slotView(t, name, open) {
     const o = this.options(name);
     if (!o || o.at < 0) return null;
-    const focus = open && this.slot === name;
-    const n = o.list.length;
-    const item = k => o.list[(o.at + k + n * 2) % n];
-    const text = name === "effort"
-      ? h_flex().items_center().gap(7)
-        .child(h_flex().items_center().gap(2).children(o.list.map((_, i) => div().w(8).h(12).rounded(1.5)
-          .bg(i <= o.at ? (focus ? t.accent_foreground : color) : alpha(focus ? t.accent_foreground : color, 0.25))
-          .opacity(i === o.at || i > o.at ? 1 : 0.6))))
-        .child(div().child(o.label(item(0))))
-      : div().min_w(0).truncate().child(o.label(item(0)));
-    // The folder is the one slot that gives way when the window is narrow.
-    const shrink = name === "folder";
-    const now = h_flex().id(`slot-${name}`).h(ROW_H).items_center().cursor_pointer().rounded(5).text_size(18)
-      .when(shrink, el => el.min_w(0).max_w("100%")).when(!shrink, el => el.flex_none())
-      .when(focus, el => el.px(9).bg(color).font_semibold().text_color(t.accent_foreground))
-      .when(!focus, el => el.text_color(color).hover(s => s.bg(t.hover)))
-      .child(text)
-      .on_click((_e, cx) => this.focusSlot(name, cx));
-    if (!open) return now;
-    const show = ghosts(n);
-    const ghost = k => {
-      const shown = focus && (k < 0 ? -k <= show.above : k <= show.below);
-      if (!shown) return div().h(ROW_H);
-      return h_flex().id(`ghost-${name}-${k}`).h(ROW_H).items_center().px(9).cursor_pointer().rounded(5)
-        .when(shrink, el => el.min_w(0).max_w("100%"))
-        .text_size(15).text_color(alpha(color, Math.abs(k) === 1 ? 0.62 : 0.3)).hover(s => s.text_color(color))
-        .child(div().min_w(0).truncate().child(o.label(item(k))))
-        .on_click((_e, cx) => { o.set(item(k)); cx.notify(); });
-    };
-    return v_flex().items_start().when(shrink, el => el.flex_1().min_w(0)).when(!shrink, el => el.flex_none())
-      .child(ghost(-2)).child(ghost(-1)).child(now).child(ghost(1)).child(ghost(2));
+    return slot(t, { name, color: COLORS(t)[name], list: o.list, at: o.at, label: o.label, open, focus: this.slot === name,
+      shrink: name === "folder", bar: name === "effort",
+      onFocus: cx => this.focusSlot(name, cx), onPick: (item, cx) => { o.set(item); cx.notify(); } });
   }
 
   render() {
@@ -352,69 +306,38 @@ export default class RemoteSession extends View {
     const ready = this.phase === "ready";
     const open = ready && this.slot !== "message";
     const up = !this.shown || this.closing;
-    const slide = { duration: SLIDE_MS, easing: up ? "ease-in" : "ease-out" };
-    const key = k => div().px(4).rounded(3).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(k);
-    const hints = (...pairs) => h_flex().flex_none().items_center().gap(5).text_size(10.5).text_color(t.dim)
-      .children(pairs.flatMap(([k, label]) => [key(k), div().child(label)]));
-    const tag = div().flex_none().px(7).py(1).rounded(4).border_1().border_color(alpha(t.ansi3, 0.7))
-      .text_size(11).text_color(t.ansi3).child((this.target?.label ?? "Omarchy").toLowerCase());
-    const link = (id, label, onClick) => div().id(id).flex_none().cursor_pointer().px(8).py(2).rounded(5).border_1()
-      .border_color(t.border).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
-      .child(label).on_click((_e, cx) => onClick(cx));
-
     const mac = appWindow()?.platform !== "linux";
-    // The sentence row. While a slot spins it is five rows tall, with the choices on its middle row.
-    let line = h_flex().id("line").flex_none().w_full().h(open ? OPEN_H : REST_H).items_center().gap(16).px(18)
-      .font_family(settings().font || "monospace").child(tag);
+    let sentence = line(t, open, settings().font).child(tag(t, (this.target?.label ?? "Omarchy").toLowerCase()));
 
     if (this.phase === "error") {
-      line = line
+      sentence = sentence
         .child(div().flex_1().min_w(0).truncate().text_size(15).text_color(t.blocked).child(this.error))
-        .child(link("retry", "Try again", cx => this.connect(cx)))
-        .child(hints(["↵", "try again"], ["esc", "close"]));
+        .child(link(t, "retry", "Try again", cx => this.connect(cx)))
+        .child(hints(t, ["↵", "try again"], ["esc", "close"]));
     } else if (!ready) {
-      line = line
+      sentence = sentence
         .child(div().flex_1().min_w(0).truncate().text_size(15).text_color(t.working).child(this.status))
-        .when(Boolean(this.login), el => el.child(link("reopen", "Open sign-in again", () => openLink(this.login))))
-        .child(hints(["esc", "close"]));
+        .when(Boolean(this.login), el => el.child(link(t, "reopen", "Open sign-in again", () => openLink(this.login))))
+        .child(hints(t, ["esc", "close"]));
     } else {
-      const word = text => div().flex_none().text_size(18).text_color(alpha(t.dim, 0.6)).child(text);
-      const slots = [["agent", t.ansi3], ["model", t.ansi6], ["effort", t.ansi13]]
-        .map(([name, color]) => this.slotView(t, name, color, open)).filter(Boolean);
-      line = line
-        .children(slots)
-        .child(word("in"))
-        .child(this.slotView(t, "folder", t.ansi2, open) ?? word("no folders"));
+      sentence = sentence
+        .children(["agent", "model", "effort"].map(name => this.slotView(t, name, open)).filter(Boolean))
+        .child(word(t, "in"))
+        .child(this.slotView(t, "folder", open) ?? word(t, "no folders"));
     }
 
     // The message has its own section under the sentence, and grows as it is written. The key
     // hints sit under it, so the sentence has the whole width of a narrow window to itself.
-    const message = v_flex().id("message").flex_none().w_full().gap(6).px(18).pt(12).pb(8)
-      .border_t(1).border_color(alpha(t.border, 0.7)).bg(alpha(t.background, 0.5))
+    const message = section(t, "message")
       .on_mouse_down("left", (_e, cx) => { if (this.slot !== "message") this.focusSlot("message", cx); })
       .child(h_flex().items_start().gap(9).text_size(15)
         .child(div().flex_none().text_color(open ? t.dim : t.accent).child("❯"))
         .child(div().flex_1().min_w(0).child(Textarea.new(this.message).w_full().text_color(t.foreground))))
       .child(h_flex().justify_end().child(open
-        ? hints(["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", "start"], ["esc", "close"])
-        : hints(["⇥", "slots"], [mac ? "⌘↵" : "ctrl ↵", "start"], ["esc", "close"])));
+        ? hints(t, ["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", "start"], ["esc", "back"])
+        : hints(t, ["⇥", "slots"], [mac ? "⌘↵" : "ctrl ↵", "start"], ["esc", "close"])));
 
-    const strip = v_flex().id("strip").relative().flex_none().w(STRIP_W).max_w("96%").overflow_hidden()
-      .bg(t.popover).border_1().border_color(t.border).rounded(10).shadow_xl()
-      .top(up ? -40 : 10).opacity(up ? 0 : 1).transition("top", slide).transition("opacity", slide)
-      // A press on the strip is not a click outside.
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => cx.stop_propagation())
-      .child(line)
-      .when(ready, el => el.child(message));
-
-    // The whole window: the space around the strip is a click outside. A window overlay, so Esc
-    // reaches the mod and the strip can slide back up. Windows have no dim, so the mod draws its own.
-    return v_flex().id("remote-session").track_focus(this.handle).size_full().items_center()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.dismiss(cx))
-      .on_key_down((e, cx) => this.onKey(e, cx))
-      .child(div().id("backdrop").absolute().inset_0().bg("#0b0a1466").opacity(up ? 0 : 1).transition("opacity", slide))
-      .child(strip);
+    return screen("remote-session", this.handle, up, { onKey: (e, cx) => this.onKey(e, cx), onOutside: cx => this.dismiss(cx) })
+      .child(frame(t, up).child(sentence).when(ready, el => el.child(message)));
   }
 }

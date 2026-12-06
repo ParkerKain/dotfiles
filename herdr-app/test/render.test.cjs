@@ -36,9 +36,16 @@ function render(name, {platform, keysFile, layout, setup, props = {}, ids = []})
   const el = () => element(tooltips, ids);
   const theme = new Proxy({}, {get: () => '#000'});
   const main = readFileSync(join(root, 'mods', name, 'main.js'), 'utf8');
-  // The mod's own modules (import ... from "./x.js") go in first, imports and exports stripped.
-  const local = [...main.matchAll(/^import .* from "\.\/(.+\.js)";$/gm)]
-    .map(m => readFileSync(join(root, 'mods', name, m[1]), 'utf8').replace(/^import .*;\n/gm, '').replace(/^export /gm, '')).join('\n');
+  // The mod's own modules (import ... from "./x.js"), and the ones those import, go in first,
+  // each once, imports and exports stripped.
+  const seen = new Set();
+  const modules = text => [...text.matchAll(/^import .* from "\.\/(.+\.js)";$/gm)].flatMap(m => {
+    if (seen.has(m[1])) return [];
+    seen.add(m[1]);
+    const source = readFileSync(join(root, 'mods', name, m[1]), 'utf8');
+    return [...modules(source), source.replace(/^import .*;\n/gm, '').replace(/^export /gm, '')];
+  });
+  const local = modules(main).join('\n');
   const code = local + '\n' + main
     .replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
   const context = {View: class {}, div: el, svg: el, image: el, h_flex: el, v_flex: el,
@@ -99,10 +106,11 @@ test('shortcut help shows a key that ends in minus', () => {
   render('keybind-help', {...OMARCHY, setup: (mod, keys) => { mod.keys = {...keys, global: {...keys.global, 'ctrl--': 'mod.open:revive'}}; }});
 });
 
-test('the session launcher draws its own backdrop and unroll, with or without a caller\'s task', () => {
+test('the session launcher draws its own backdrop and strip, with or without a caller\'s task', () => {
   const own = [], task = [];
   render('session-launcher', {...MAC, ids: own});
   render('session-launcher', {...MAC, ids: task, props: {overlay: 'o1', task: {title: 'Fix lock-in', prompt: 'Lock in the session'}}});
-  assert.ok(own.includes('backdrop') && own.includes('clip'));
-  assert.ok(task.includes('backdrop') && task.includes('clip'));
+  for (const ids of [own, task]) {
+    for (const id of ['backdrop', 'strip', 'line', 'request', 'slot-agent', 'slot-model', 'slot-effort', 'slot-repo']) assert.ok(ids.includes(id), id);
+  }
 });

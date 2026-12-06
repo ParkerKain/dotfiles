@@ -9,7 +9,8 @@ const kit = `${home}/Documents/internal/repos/parker-agent-kit`;
 const folder = join(__dirname, '../mods/session-launcher');
 // Keep the keyboard stubs in setup, and load the same color helper the launcher imports.
 const color = readFileSync(join(folder, 'color.js'), 'utf8').replace(/^export /gm, '');
-const source = color + '\n' + readFileSync(join(folder, 'main.js'), 'utf8')
+const strip = readFileSync(join(folder, 'strip.js'), 'utf8').replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
+const source = color + '\n' + strip + '\n' + readFileSync(join(folder, 'main.js'), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
 const route = {project: kit, folder: kit, project_name: 'parker-agent-kit', reason: 'Agent hooks belong in parker-agent-kit.', space: 'existing', space_id: 'kit'};
 
@@ -121,7 +122,7 @@ test('typing during a routing call discards stale results and reroutes', async (
   assert.equal(mod.routing, false);
 });
 
-test('number keys pick a model and then its effort, per agent', async () => {
+test('Cmd+Shift+M focuses the model slot, and number keys pick a model and then its effort, per agent', async () => {
   const {mod, files} = setup({knownAgents: async () => [
     {key: 'claude', installed: true, run: ['claude']}, {key: 'codex', installed: true, run: ['codex', '--no-daemon']}]});
   const focus = [];
@@ -188,4 +189,51 @@ test('a hand-picked Codex model survives the cache load, and a missing cache kee
   mod.models = {codex: {model: {id: 'gpt-7-luna'}, effort: 'medium'}};
   await mod.loadCodexModels({notify() {}});
   assert.deepEqual([mod.models.codex.model.id, mod.models.codex.effort], ['gpt-7-luna', 'low']);
+});
+
+test('Tab moves through the slots in sentence order and back to the request', () => {
+  const {mod} = setup();
+  const focus = [];
+  mod.handle = {focus: () => focus.push('strip')};
+  mod.input = {focus: () => focus.push('request')};
+  mod.slot = 'message';
+  const cx = {notify() {}};
+  const seen = [];
+  for (let i = 0; i < 5; i++) { mod.move(1, cx); seen.push(mod.slot); }
+  assert.deepEqual(seen, ['agent', 'model', 'effort', 'repo', 'message']);
+  assert.deepEqual(focus, ['strip', 'strip', 'strip', 'strip', 'request']);
+  mod.move(-1, cx);
+  assert.equal(mod.slot, 'repo', 'Shift+Tab from the request reaches the repo in one press');
+});
+
+test('Up and Down spin the focused slot and wrap at the ends', () => {
+  const {mod} = setup();
+  mod.handle = {focus() {}};
+  mod.input = {focus() {}};
+  const cx = {notify() {}};
+  mod.agent = 'claude';
+  mod.slot = 'effort';
+  mod.spin(-1, cx);
+  assert.equal(mod.models.claude.effort, 'low');
+  mod.spin(-1, cx);
+  assert.equal(mod.models.claude.effort, 'max', 'wraps from the first level to the last');
+  mod.slot = 'agent';
+  mod.spin(1, cx);
+  assert.equal(mod.agent, 'codex');
+  assert.equal(mod.agentTouched, true);
+});
+
+test('the repo slot lists the candidate repos with the router\'s pick chosen, and spinning overrides it', () => {
+  const {mod} = setup();
+  mod.handle = {focus() {}};
+  mod.input = {focus() {}};
+  mod.catalog = [{name: 'parker-agent-kit', folder: kit, description: 'agent hooks'}, {name: 'dotfiles', folder: `${home}/dotfiles`, description: 'herdr hooks config'}];
+  mod.route = route;
+  mod.autoRoute = {request: 'Fix hooks', route};
+  const o = mod.options('repo');
+  assert.deepEqual([...o.list].map(p => p.name).sort(), ['dotfiles', 'parker-agent-kit']);
+  assert.equal(o.list[o.at].folder, kit);
+  mod.slot = 'repo';
+  mod.spin(1, {notify() {}, spawn() {}});
+  assert.equal(mod.override, `${home}/dotfiles`);
 });

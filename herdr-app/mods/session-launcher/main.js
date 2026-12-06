@@ -1,14 +1,15 @@
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, focused, home, knownAgents, nextCommand, pickFolder, props, readTextFile, theme, window as appWindow, writeTextFile } from "herdr";
+import { h_flex, TextareaState, Textarea } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, focused, home, knownAgents, nextCommand, pickFolder, props, readTextFile, settings, theme, window as appWindow, writeTextFile } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
-import { alpha } from "./color.js";
+import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, word } from "./strip.js";
 
-// Prompt-driven session launcher: candidate repo chips while routing (Tab picks another), a
-// stepped effort bar and a lift on Start. Opened on its own (mod.open, Cmd+Shift+N) it is a
-// frameless window overlay that covers the window: the card rises over its own backdrop while
-// its rows cascade in, and drops and fades on Cancel, Esc or a click outside. Tasks Play (ops-tasks) and the
-// Lock-in fix (lock-in) open it the same way with props {task}: kind window, frame none, 1 x 1.
+// Prompt-driven session launcher (mod.open, Cmd+Shift+N). It is a command line that drops from
+// the top edge of the window: agent, model, effort and repo are slots in one sentence, with the
+// request in its own multi-line section underneath. Tab moves between slots, Up and Down spin
+// the focused slot like a drum, and the repo slot holds the repos the request could go to, with
+// the router's pick chosen. Tasks Play (ops-tasks) and the Lock-in fix (lock-in) open it the same
+// way with props {task}. The overlay is a frameless window that covers the window (mod.json).
 const HELPER = `${appHome()}/mods/session-launcher/projects.py`;
 // Jobs for the detached start, one file each.
 const JOBS = `${home()}/.cache/herdr-app/session-launcher`;
@@ -19,44 +20,21 @@ const mac = () => appWindow()?.platform !== "linux";
 
 // Wait after the last keystroke before asking the router.
 const ROUTE_DEBOUNCE = 400;
-// How long the card takes to lift and fade before the overlay closes.
-const LIFT_MS = 350;
-// Cascade: the card rises 18px and fades in, then its rows follow 55ms apart. Cancel, Esc or a
-// click outside drops it 10px as it fades.
-const RISE_MS = 300;
-const DROP_MS = 200;
-const CARD_RISE = 18, CARD_DROP = 10;
-const FIELD_RISE = 8, FIELD_IN = 260, FIELD_LEAD = 120, FIELD_STEP = 55;
-// The card's size. The overlay itself covers the window (mod.json), frameless, so the card draws
-// its own border, corners and shadow and the space around it catches a click outside.
-const CARD_W = 560;
-const CARD_H = 470;
-// Most candidate chips shown at once (the router's pick, an override and the default always show).
-// A caller's 300px dialog has room for one row of fewer chips.
+// How long the strip takes to slide away before the overlay closes.
+const LIFT_MS = 220;
+const DROP_MS = 180;
+// Most candidate repos in the repo slot (the router's pick, an override and the default always show).
 const MAX_CHIPS = 6;
-const MAX_CHIPS_FRAMED = 4;
+// The request grows from 3 rows to 10 as it is written.
+const REQUEST_ROWS = [3, 10];
+// Slots in sentence order. The request comes last and has the keyboard when the strip opens.
+const SLOTS = ["agent", "model", "effort", "repo", "message"];
+const AGENT_KEYS = ["claude", "codex"];
 // Words too common to say anything about which repo owns a request.
 const STOP = new Set(["the", "and", "for", "with", "this", "that", "from", "into", "what", "want", "make", "add",
   "fix", "new", "use", "can", "you", "please", "should", "would", "need", "about", "some", "all", "out", "get", "set"]);
 
 const baseName = folder => String(folder ?? "").replace(/\/+$/, "").split("/").pop();
-
-// What changed between two strings: the inserted text and how many characters were removed.
-function diff(prev, next) {
-  let a = 0;
-  while (a < prev.length && a < next.length && prev[a] === next[a]) a++;
-  let b = 0;
-  const limit = Math.min(prev.length, next.length) - a;
-  while (b < limit && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
-  return { at: a, inserted: next.slice(a, next.length - b), removed: prev.length - a - b };
-}
-
-// True when an edit looks like the textarea's own Tab indent (a tab or a run of spaces in one go).
-// Tab picks the next repo here, so that edit is undone.
-const isIndent = (prev, next) => {
-  const d = diff(prev, next);
-  return d.removed === 0 && /^(\t| {2,8})$/.test(d.inserted);
-};
 
 // Models the launcher offers for each agent, in the order their number keys pick them.
 // The first entry in each list is the default, and both default to medium effort.
@@ -150,10 +128,6 @@ export default class SessionLauncher extends View {
   init(_props, cx) {
     const task = props()?.task;
     this.task = task ?? null;
-    // A caller's dialog (it passes a task): Herdr draws the frame and dim, so no backdrop or roll.
-    // Every caller now opens it as the same frameless window (Tasks Play and the Lock-in fix
-    // included), so the compact dialog layout is never used.
-    this.framed = false;
     this.text = task?.prompt ?? "";
     // Tasks Play: optional extra instructions appended to the task's prompt.
     this.extra = "";
@@ -161,8 +135,8 @@ export default class SessionLauncher extends View {
     // Model and effort per agent, so switching agents keeps each one's choice.
     this.models = defaultModels();
     this.modelLists = { ...MODELS };
-    // Model picker step: null when closed, then "model", then "effort".
-    this.picking = null;
+    // The focused slot. "message" is the request, where typing goes.
+    this.slot = "message";
     this.busy = false;
     this.error = "";
     this.origin = focused();
@@ -175,32 +149,28 @@ export default class SessionLauncher extends View {
     this.images = new Map();
     this.handle = cx.focus_handle();
     this.handle.focus();
-    this.input = TextareaState.new({ value: task ? "" : this.text, placeholder: task ? "Anything to add to the prompt? (optional)" : "What do you want to work on?", rows: 4 });
+    this.input = TextareaState.new({ value: task ? "" : this.text, placeholder: task ? "Anything to add to the prompt? (optional)" : "What do you want to work on?", rows: REQUEST_ROWS[0] });
+    this.input.set_auto_grow(...REQUEST_ROWS);
     // Candidate chips: the repos projects.py can route to, the router's own pick for the current
     // request (kept so Tab can come back to it), and the default folder.
     this.catalog = [];
     this.autoRoute = null;
     this.defaultFolder = null;
     this.leaving = false;
-    // Phase flag: the card mounts hidden and shows a frame later so its transition runs.
-    this.shown = checking() || this.framed;
+    // The strip mounts above the window's edge and slides down a frame later.
+    this.shown = checking();
     this.closing = false;
-    // The rows cascade in a frame after mounting, in the frameless card and a caller's dialog alike.
-    this.fieldsIn = checking();
-    if (!checking()) cx.timer.after(30, cx => { this.shown = true; this.fieldsIn = true; cx.notify(); });
+    if (!checking()) cx.timer.after(30, cx => { this.shown = true; cx.notify(); });
     this.lastValue = this.input.value();
     this.lastContent = this.input.content();
     this.input.on("change", (_e, cx) => {
       const value = this.input.value();
       if (value === this.lastValue) return;
-      // Tab inside the textarea indents before the key reaches this view. Undo it and pick instead.
-      if (!this.busy && !this.picking && isIndent(this.lastValue, value) && this.candidates().length > 1) {
-        const d = diff(this.lastValue, value);
-        const sel = this.input.selected_range();
-        const back = n => (n > d.at ? Math.max(d.at, n - d.inserted.length) : n);
+      // Tab inside the textarea indents before the key reaches this view. Undo it and move on a slot.
+      if (!this.busy && isIndent(this.lastValue, value)) {
         this.input.set_value(this.lastContent);
-        this.input.set_selected_range({ start: back(sel.start), end: back(sel.end) });
-        this.cyclePick(1, cx);
+        this.tabAt = Date.now();
+        this.move(1, cx);
         return;
       }
       this.lastValue = value;
@@ -214,7 +184,7 @@ export default class SessionLauncher extends View {
     const field = trackFocus(this.input);
     this.input.focus();
     holdKeyboard(cx, () => this.closing || this.leaving || this.handle.is_focused() || field.focused,
-      () => (this.picking ? this.handle : this.input).focus());
+      () => this.takeKeyboard());
     if (!checking() && this.text.trim()) this.scheduleRoute(cx);
     if (!checking()) {
       // Usually cached by Herdr. Fetching now keeps Start from waiting on the agent check.
@@ -248,20 +218,69 @@ export default class SessionLauncher extends View {
     });
   }
 
-  // One row of the card, in the cascade: it rises 8px and fades in after the rows above it.
-  field(i, el) {
-    const p = { duration: FIELD_IN, delay: FIELD_LEAD + i * FIELD_STEP, easing: "ease-out" };
-    return el.id(`field-${i}`).relative().top(this.fieldsIn ? 0 : FIELD_RISE).opacity(this.fieldsIn ? 1 : 0)
-      .transition("top", p).transition("opacity", p);
+  // The model and effort slots while one is focused, as the model picker's step. Null otherwise.
+  get picking() {
+    return this.slot === "model" || this.slot === "effort" ? this.slot : null;
   }
 
-  // Cancel, Esc and a click outside: the card drops and fades, then the overlay closes.
-  // A framed dialog closes at once.
+  takeKeyboard() {
+    (this.slot && this.slot !== "message" ? this.handle : this.input).focus();
+  }
+
+  focusSlot(slot, cx) {
+    this.slot = slot;
+    this.takeKeyboard();
+    cx.notify();
+  }
+
+  // Tab and Shift+Tab, and Left and Right outside the request.
+  move(step, cx) {
+    if (this.busy) return;
+    const at = Math.max(0, SLOTS.indexOf(this.slot));
+    this.focusSlot(SLOTS[(at + step + SLOTS.length) % SLOTS.length], cx);
+  }
+
+  // A slot's options: the list, where the choice sits in it, how to label one and how to pick one.
+  options(slot) {
+    const choice = this.choice();
+    if (slot === "agent") return { list: AGENT_KEYS, at: AGENT_KEYS.indexOf(this.agent), label: a => a,
+      set: a => { this.agentTouched = true; this.agent = a; } };
+    if (slot === "repo") {
+      const list = this.candidates();
+      const picked = this.override ?? this.route?.folder ?? null;
+      return { list, at: list.findIndex(p => p.folder === picked), label: p => p.name, set: (p, cx) => this.pickChip(p.folder, cx) };
+    }
+    if (!choice) return null;
+    if (slot === "model") {
+      const list = this.modelList();
+      return { list, at: list.findIndex(m => m.id === choice.model.id), label: m => slug(m.name), set: m => this.setModel(m) };
+    }
+    const efforts = effortsFor(this.agent, choice.model);
+    if (slot === "effort") return { list: efforts, at: efforts.indexOf(choice.effort), label: e => e,
+      set: e => { choice.effort = e; if (this.agent === "codex") this.codexTouched = true; } };
+    return null;
+  }
+
+  // Keeps the effort when the new model offers it, otherwise falls back to medium.
+  setModel(model) {
+    const choice = this.choice();
+    if (this.agent === "codex") this.codexTouched = true;
+    const efforts = effortsFor(this.agent, model);
+    this.models[this.agent] = { model, effort: efforts.includes(choice.effort) ? choice.effort : defaultChoice(this.agent, [model]).effort };
+  }
+
+  // Up and Down: the focused slot turns to the option above or below, wrapping at the ends.
+  spin(step, cx) {
+    const o = this.options(this.slot);
+    if (this.busy || !o?.list.length) return;
+    o.set(o.at < 0 ? o.list[step > 0 ? 0 : o.list.length - 1] : turn(o.list, o.at, step), cx);
+    cx.notify();
+  }
+
+  // Esc on the request and a click outside: the strip slides back up, then the overlay closes.
   dismiss(cx) {
     if (this.busy || this.closing) return;
-    if (this.framed) { closeOverlay(props()?.overlay); return; }
     this.closing = true;
-    this.picking = null;
     cx.notify();
     cx.timer.after(DROP_MS + 40, () => closeOverlay(props()?.overlay));
   }
@@ -292,7 +311,7 @@ export default class SessionLauncher extends View {
     if (this.busy) return;
     this.agentTouched = true;
     this.agent = this.agent === "claude" ? "codex" : "claude";
-    this.closeModelPicker(cx);
+    cx.notify();
   }
 
   // Swaps in Codex's current model list. Keeps a model already picked by hand if it's still listed.
@@ -319,40 +338,26 @@ export default class SessionLauncher extends View {
     return this.models[this.agent] ?? null;
   }
 
-  // Opens the numbered model list. Focus moves off the prompt so number keys pick instead of typing.
+  // Cmd+Shift+M: focuses the model slot, so number keys pick instead of typing. Again goes back.
   toggleModelPicker(cx) {
     if (this.busy) return;
-    if (this.picking) { this.closeModelPicker(cx); return; }
-    this.picking = "model";
-    this.handle.focus();
-    cx.notify();
+    this.focusSlot(this.picking ? "message" : "model", cx);
   }
 
   closeModelPicker(cx) {
-    this.picking = null;
-    this.input.focus();
-    cx.notify();
+    this.focusSlot("message", cx);
   }
 
-  // Number keys pick a model, then its effort. Returns true when the key was used.
+  // A number key picks that option of the focused slot. From the model it moves on to the effort,
+  // and from the effort back to the request. Returns true when the key was used.
   pickNumber(n, cx) {
-    const choice = this.choice();
-    if (!this.picking || !choice) return false;
-    if (this.picking === "model") {
-      const model = this.modelList()[n - 1];
-      if (!model) return false;
-      if (this.agent === "codex") this.codexTouched = true;
-      const efforts = effortsFor(this.agent, model);
-      this.models[this.agent] = { model, effort: efforts.includes(choice.effort) ? choice.effort : defaultChoice(this.agent, [model]).effort };
-      this.picking = "effort";
-      cx.notify();
-      return true;
-    }
-    const effort = effortsFor(this.agent, choice.model)[n - 1];
-    if (!effort) return false;
-    choice.effort = effort;
-    if (this.agent === "codex") this.codexTouched = true;
-    this.closeModelPicker(cx);
+    const slot = this.slot;
+    const o = this.options(slot);
+    if (!o?.list[n - 1]) return false;
+    o.set(o.list[n - 1], cx);
+    if (slot === "model") this.focusSlot("effort", cx);
+    else if (slot === "effort") this.focusSlot("message", cx);
+    else cx.notify();
     return true;
   }
 
@@ -427,22 +432,9 @@ export default class SessionLauncher extends View {
       const known = (this.catalog ?? []).find(p => p.folder === folder);
       list.push(known ?? { name: baseName(folder), folder });
     };
-    const max = this.framed ? MAX_CHIPS_FRAMED : MAX_CHIPS;
-    for (const p of scored) { if (list.length >= max - must.length) break; add(p.folder); }
+    for (const p of scored) { if (list.length >= MAX_CHIPS - must.length) break; add(p.folder); }
     for (const folder of must) add(folder);
     return list;
-  }
-
-  // Tab and Shift+Tab: move the pick along the chips. The original's override path then plans it.
-  cyclePick(direction, cx) {
-    if (this.busy) return;
-    const list = this.candidates();
-    if (list.length < 2) return;
-    this.tabAt = Date.now();
-    const picked = this.override ?? this.route?.folder;
-    const at = list.findIndex(p => p.folder === picked);
-    const next = at < 0 ? list[direction > 0 ? 0 : list.length - 1] : list[(at + direction + list.length) % list.length];
-    this.pickChip(next.folder, cx);
   }
 
   pickChip(folder, cx) {
@@ -504,7 +496,7 @@ export default class SessionLauncher extends View {
         await writeTextFile(path, JSON.stringify(job), null);
         const started = await exec("/bin/sh", ["-c", 'nohup python3 "$0" start "$1" >>"$2" 2>&1 </dev/null &', HELPER, path, `${JOBS}/start.log`]);
         if (started.code !== 0) throw new Error(started.stderr.trim() || "Could not start the session in the background.");
-        const rest = this.framed ? 0 : LIFT_MS - (Date.now() - liftStarted);
+        const rest = LIFT_MS - (Date.now() - liftStarted);
         if (rest > 0) await cx.sleep(rest);
         closeOverlay(props().overlay);
       } catch (error) {
@@ -537,84 +529,6 @@ export default class SessionLauncher extends View {
     cx.notify();
   }
 
-  // Sets the effort from a click on the bar outside the picker.
-  setEffort(effort, cx) {
-    const choice = this.choice();
-    if (this.busy || !choice) return;
-    choice.effort = effort;
-    if (this.agent === "codex") this.codexTouched = true;
-    cx.notify();
-  }
-
-  // Effort as a stepped bar: one segment per level (five for Claude), filled up to the choice.
-  // While picking, the segments are larger and numbered for the number keys.
-  effortBar(t, choice, numbered) {
-    const efforts = effortsFor(this.agent, choice.model);
-    const at = efforts.indexOf(choice.effort);
-    return h_flex().id("effort-bar").flex_shrink_0().items_center().gap(3).children(efforts.map((effort, i) => {
-      const on = i <= at;
-      return h_flex().id(`effort-${i}`).relative().cursor_pointer().items_center().justify_center().overflow_hidden()
-        .w(numbered ? 26 : 14).h(numbered ? 18 : 8).rounded(numbered ? 4 : 2).bg(t.raised)
-        .hover(s => s.bg(t.hover))
-        .child(div().id(`effort-fill-${i}`).absolute().top(0).left(0).size_full().bg(i === at ? t.accent : alpha(t.accent, 0.55))
-          .opacity(on ? 1 : 0).transition("opacity", { duration: 160, delay: on ? i * 35 : 0, easing: "ease-out" }))
-        .when(numbered, el => el.child(div().relative().text_size(10).font_semibold()
-          .text_color(on ? t.accent_foreground : t.muted).child(String(i + 1))))
-        .on_click((_e, cx) => { if (this.picking === "effort") this.pickNumber(i + 1, cx); else this.setEffort(effort, cx); });
-    }));
-  }
-
-  // The current model and effort, and while picking, the numbered options for the current step.
-  modelRow(t) {
-    const choice = this.choice();
-    const row = h_flex().flex_shrink_0().flex_wrap().items_center().gap(8)
-      .child(div().text_size(11).text_color(t.dim).child("Model"));
-    if (!choice) return row;
-    const hint = text => div().text_size(11).text_color(t.dim).child(text);
-    const chip = (n, label, selected) => div().cursor_pointer().px(9).py(4).rounded(6)
-      .bg(selected ? t.selected : t.raised).text_color(selected ? t.foreground : t.muted)
-      .child(`${n} ${label}`).on_click((_e, cx) => { if (!this.busy) this.pickNumber(n, cx); });
-    if (this.picking === "model") return row
-      .children(this.modelList().map((model, i) => chip(i + 1, model.name, model.id === choice.model.id)))
-      .child(hint("Press a number · Esc keeps it"));
-    if (this.picking === "effort") return row
-      .child(div().text_size(12).text_color(t.foreground).child(choice.model.name))
-      .child(this.effortBar(t, choice, true))
-      // The level's name shows only here, so the numbers mean something while choosing.
-      .child(hint(`${choice.effort} · Press a number · Enter keeps it`));
-    return row
-      .child(div().cursor_pointer().px(9).py(4).rounded(6).bg(t.raised).text_color(t.foreground)
-        .child(choice.model.name).on_click((_e, cx) => this.toggleModelPicker(cx)))
-      .child(this.effortBar(t, choice, false))
-      .child(hint(mac() ? "⌘⇧M change model" : "Ctrl+Shift+M change model"));
-  }
-
-  // The candidate repos as chips. They shimmer, out of step, while the router works, and the
-  // repo it picked lights up. A Tab or click override lights at once while its tab is planned.
-  chips(t) {
-    const list = this.candidates();
-    if (!list.length) return null;
-    const picked = this.override ?? this.route?.folder ?? null;
-    const pending = this.routing && !this.route;
-    return h_flex().id("chips").flex_shrink_0().flex_wrap().items_center().gap(6)
-      .children(list.map((p, i) => {
-        const lit = p.folder === picked;
-        const settled = lit && this.route?.folder === p.folder;
-        const shimmer = pending && !lit;
-        return h_flex().id(`chip-${i}`).relative().cursor_pointer().items_center().gap(6).px(9).py(4).rounded(999)
-          .overflow_hidden().border_1().border_color(lit ? t.accent : alpha(t.border, 0.6)).bg(t.raised)
-          .opacity(shimmer || lit || !picked ? 1 : 0.6)
-          .when(shimmer, el => el.loop("opacity", { from: 0.3, to: 1, period: 1100 + i * 190 }))
-          .child(div().id(`chip-glow-${i}`).absolute().top(0).left(0).size_full().rounded(999).bg(alpha(t.accent, 0.2))
-            .opacity(lit ? 1 : 0).transition("opacity", { duration: 260, easing: "ease-out" }))
-          .when(lit, el => el.child(div().id(`chip-dot-${i}`).relative().w(6).h(6).rounded(3).bg(t.accent)
-            .when(!settled, d => d.loop("opacity", { from: 0.3, to: 1, period: 900 }))))
-          .child(div().relative().text_size(12).text_color(lit ? t.foreground : t.muted).child(p.name))
-          .on_click((_e, cx) => this.pickChip(p.folder, cx));
-      }))
-      .when(list.length > 1, el => el.child(div().text_size(11).text_color(t.dim).child("Tab picks another")));
-  }
-
   destination() {
     if (this.route) return `Destination · ${this.route.project_name}`;
     if (this.override && (this.routing || this.busy)) return `Destination · ${baseName(this.override)} · planning the tab…`;
@@ -623,83 +537,81 @@ export default class SessionLauncher extends View {
   }
 
   onKey(e, cx) {
-    if (this.picking && !e.modifiers.platform && !e.modifiers.control && /^[1-9]$/.test(e.key)) { if (this.pickNumber(Number(e.key), cx)) cx.stop_propagation(); return; }
-    if (this.picking && (e.key === "escape" || e.key === "enter")) { this.closeModelPicker(cx); cx.stop_propagation(); return; }
-    // Tab and Shift+Tab move the pick when they reach here (the textarea's indent path is in init).
-    if (e.key === "tab" && !this.picking && !e.modifiers.platform && !e.modifiers.control && this.candidates().length > 1) {
-      if (Date.now() - (this.tabAt ?? 0) > 80) this.cyclePick(e.modifiers.shift ? -1 : 1, cx);
+    const plain = !e.modifiers.platform && !e.modifiers.control && !e.modifiers.alt;
+    const key = e.key.toLowerCase();
+    // Esc on a slot goes back to the request. Esc there closes.
+    if (key === "escape") {
+      if (this.slot !== "message") this.focusSlot("message", cx); else this.dismiss(cx);
       cx.stop_propagation();
       return;
     }
-    if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); }
-    if (e.key.toLowerCase() === "m" && e.modifiers.platform && e.modifiers.shift) { this.toggleModelPicker(cx); cx.stop_propagation(); }
-    if (e.key.toLowerCase() === "a" && e.modifiers.platform && e.modifiers.shift) { this.toggleAgent(cx); cx.stop_propagation(); }
-    if (e.key.toLowerCase() === "s" && e.modifiers.platform && e.modifiers.shift) { this.start(cx); cx.stop_propagation(); }
+    if (key === "m" && e.modifiers.platform && e.modifiers.shift) { this.toggleModelPicker(cx); cx.stop_propagation(); return; }
+    if (key === "a" && e.modifiers.platform && e.modifiers.shift) { this.toggleAgent(cx); cx.stop_propagation(); return; }
+    if (key === "s" && e.modifiers.platform && e.modifiers.shift) { this.start(cx); cx.stop_propagation(); return; }
     // Ctrl+V pastes an image, as in Claude Code. ⌘V reaches pasteImage through the textarea's paste_other.
     // On Linux Ctrl+V is the textarea's own paste, which already reaches paste_other.
-    if (mac() && e.key.toLowerCase() === "v" && e.modifiers.control && !e.modifiers.platform) { this.pasteImage(cx); cx.stop_propagation(); }
+    if (mac() && key === "v" && e.modifiers.control && !e.modifiers.platform) { this.pasteImage(cx); cx.stop_propagation(); return; }
+    // Enter is a new line in the request, so Cmd+Enter starts from there. On a slot, Enter starts too.
+    if (key === "enter" && (e.modifiers.platform || e.modifiers.control || this.slot !== "message")) { this.start(cx); cx.stop_propagation(); return; }
+    // The textarea's own Tab indent is undone in init, which also moves the slot. Skip the key if it did.
+    if (key === "tab" && plain) {
+      if (Date.now() - (this.tabAt ?? 0) > 80) this.move(e.modifiers.shift ? -1 : 1, cx);
+      cx.stop_propagation();
+      return;
+    }
+    if (this.slot === "message" || !plain) return;
+    if (key === "left" || key === "right") this.move(key === "left" ? -1 : 1, cx);
+    else if (key === "up" || key === "down") this.spin(key === "up" ? -1 : 1, cx);
+    else if (/^[1-9]$/.test(key)) { if (!this.pickNumber(Number(key), cx)) return; }
+    else return;
+    cx.stop_propagation();
   }
 
-  // The card's rows. A framed dialog is 300px tall, so it packs them tighter.
-  content(t, card) {
-    const canStart = !this.busy && Boolean(this.text.trim());
-    const framed = this.framed;
-    return card.p(framed ? 14 : 18).gap(framed ? 8 : 12)
-      // One line: a long Tasks Play title wrapped in the fixed-height dialog and squeezed the prompt to nothing.
-      .child(this.field(0, div().flex_shrink_0().min_w(0).truncate().text_size(17).font_semibold().text_color(t.foreground).child(this.task ? `Starting ${this.task.title}` : "New session")))
-      // Keep padding outside the native editor so its scroll viewport matches its visible height.
-      // The minimum keeps the prompt clickable however much the rows below wrap.
-      .child(this.field(1, v_flex().flex_1().min_h(framed ? 48 : 72).p(framed ? 8 : 10).rounded(8).border_1().border_color(t.input).bg(t.background)
-        .child(Textarea.new(this.input).flex_1().min_h(0).w_full().text_color(t.foreground))))
-      .when(this.candidates().length > 0, el => el.child(this.field(2, this.chips(t))))
-      .child(this.field(3, h_flex().flex_shrink_0().flex_wrap().items_center().gap(8)
-        .child(div().text_size(11).text_color(t.dim).child("Agent"))
-        .child(div().cursor_pointer().px(9).py(4).rounded(6).bg(this.agent === "claude" ? t.selected : t.raised).text_color(this.agent === "claude" ? t.foreground : t.muted).child("Claude").on_click((_e, cx) => { this.agentTouched = true; if (this.agent !== "claude") this.toggleAgent(cx); }))
-        .child(div().cursor_pointer().px(9).py(4).rounded(6).bg(this.agent === "codex" ? t.selected : t.raised).text_color(this.agent === "codex" ? t.foreground : t.muted).child("Codex").on_click((_e, cx) => { this.agentTouched = true; if (this.agent !== "codex") this.toggleAgent(cx); }))
-        .child(div().text_size(11).text_color(t.dim).child(mac() ? "⌘⇧A switch agent · ⌘⇧S start · ⌘V or ⌃V pastes an image" : "Ctrl+Shift+A switch agent · Ctrl+Shift+S start · Ctrl+V pastes an image"))))
-      .child(this.field(4, this.modelRow(t)))
-      .child(this.field(5, v_flex().flex_shrink_0().gap(4)
-        .child(h_flex().items_center().gap(8)
-          .child(div().flex_1().text_size(12).text_color(t.foreground).child(this.destination()))
-          .child(div().cursor_pointer().text_size(12).text_color(t.accent).child("Change folder").on_click((_e, cx) => this.changeFolder(cx)))
-          .when(Boolean(this.override), el => el.child(div().cursor_pointer().text_size(12).text_color(t.accent).child("Auto").on_click((_e, cx) => { if (!this.busy) { this.override = null; this.scheduleRoute(cx); } }))))
-        .when(Boolean(this.route), el => el.child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(this.route.reason)))))
-      .when(Boolean(this.error), el => el.child(div().flex_shrink_0().text_color(t.blocked).child(this.error)))
-      .child(this.field(6, h_flex().flex_shrink_0().justify_end().gap(10)
-        .child(div().cursor_pointer().text_color(t.muted).child("Cancel").on_click((_e, cx) => this.dismiss(cx)))
-        .child(div().cursor_pointer().px(12).py(7).rounded(7).bg(canStart ? t.solid : t.raised).text_color(canStart ? t.solid_foreground : t.muted).child(this.busy ? "Starting…" : this.error ? "Retry" : "Start").on_click((_e, cx) => this.start(cx)))));
+  slotView(t, name, open) {
+    const o = this.options(name);
+    if (!o) return null;
+    const repo = name === "repo";
+    const colors = { agent: t.ansi3, model: t.ansi6, effort: t.ansi13, repo: t.ansi2 };
+    // Before the router answers, the repo slot says what is happening instead of a choice.
+    const routing = this.routing && !this.route && !this.override;
+    const empty = repo ? (routing ? "routing…" : (this.defaultName ?? "the default folder")) : "";
+    return slot(t, { name, color: colors[name], list: o.list, at: o.at, label: o.label, open, focus: this.slot === name,
+      shrink: repo, bar: name === "effort", empty, pulse: repo && routing,
+      onFocus: cx => { if (!this.busy) this.focusSlot(name, cx); },
+      onPick: (item, cx) => { if (!this.busy) { o.set(item, cx); cx.notify(); } } });
   }
 
   render() {
     const t = theme();
-    // A caller's dialog: Herdr draws the frame, the dim and the Esc close, so the card fills it.
-    if (this.framed) {
-      return this.content(t, v_flex().id("session-launcher").track_focus(this.handle).size_full().overflow_hidden().bg(t.popover)
-        .on_key_down((e, cx) => this.onKey(e, cx)));
-    }
-    const motion = this.leaving ? { duration: LIFT_MS, easing: "ease-in" }
-      : this.closing ? { duration: DROP_MS, easing: "ease-in" }
-      : { duration: RISE_MS, easing: "ease-out" };
-    // The whole window: the space around the card is a click outside.
-    // A window overlay (not a dialog), so Esc reaches the mod and the card can roll back up.
-    // Windows have no dim, so the mod draws its own backdrop and fades it with the card.
-    // A press anywhere is stopped so the window can't be dragged; a click outside the card cancels.
-    return v_flex().id("session-launcher").track_focus(this.handle).size_full().items_center().justify_center()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(div().id("backdrop").absolute().inset_0().bg("#0b0a1499")
-        .opacity(this.shown && !this.closing && !this.leaving ? 1 : 0)
-        .transition("opacity", motion))
-      .on_click((_e, cx) => this.dismiss(cx))
-      .on_key_down((e, cx) => this.onKey(e, cx))
-      // The card rises into place and fades in while its rows cascade (field()). Cancel drops
-      // and fades it; Start lifts and fades it.
-      .child(v_flex().id("roll").flex_shrink_0().w(CARD_W).h(CARD_H).items_start()
-      .child(div().id("clip").relative().flex_shrink_0().w(CARD_W).h(CARD_H).overflow_hidden()
-        .bg(t.popover).border_1().border_color(t.border).rounded(12).shadow_xl()
-        // A press inside the card is not a click outside.
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .top(this.leaving ? -18 : this.closing ? CARD_DROP : this.shown ? 0 : CARD_RISE).transition("top", motion)
-        .opacity(this.shown && !this.closing && !this.leaving ? 1 : 0).transition("opacity", motion)
-      .child(this.content(t, v_flex().id("card").relative().flex_shrink_0().w(CARD_W - 2).h(CARD_H - 2)))));
+    const open = this.slot !== "message";
+    const up = !this.shown || this.closing || this.leaving;
+    const canStart = !this.busy && Boolean(this.text.trim());
+    const sentence = line(t, open, settings().font)
+      .child(tag(t, this.task ? "task" : "new"))
+      .children(["agent", "model", "effort"].map(name => this.slotView(t, name, open)).filter(Boolean))
+      .child(word(t, "in"))
+      .child(this.slotView(t, "repo", open));
+    // The request has its own section under the sentence, and grows as it is written. Under it
+    // are why the router chose this repo, and the keys.
+    const startKey = mac() ? "⌘↵" : "ctrl ↵";
+    const request = section(t, "request")
+      .on_mouse_down("left", (_e, cx) => { if (this.slot !== "message" && !this.busy) this.focusSlot("message", cx); })
+      // One line: a long Tasks Play title would push the request down.
+      .when(Boolean(this.task), el => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(`Starting ${this.task?.title}`)))
+      .child(h_flex().items_start().gap(9).text_size(15)
+        .child(div().flex_none().text_color(open ? t.dim : t.accent).child("❯"))
+        .child(div().flex_1().min_w(0).child(Textarea.new(this.input).w_full().text_color(t.foreground))))
+      .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
+          .child(this.route?.reason ? `${this.destination()} · ${this.route.reason}` : this.destination()))
+        .child(link(t, "change-folder", "Change folder", cx => this.changeFolder(cx)))
+        .when(Boolean(this.override), el => el.child(link(t, "auto", "Auto", cx => { if (!this.busy) { this.override = null; this.scheduleRoute(cx); } })))
+        .child(this.busy ? div().flex_none().text_size(11).text_color(t.working).child("Starting…")
+          : open ? hints(t, ["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", canStart ? "start" : "needs a request"], ["esc", "back"])
+            : hints(t, ["⇥", "slots"], [startKey, canStart ? (this.error ? "retry" : "start") : "needs a request"], ["esc", "close"])));
+
+    return screen("session-launcher", this.handle, up, { onKey: (e, cx) => this.onKey(e, cx), onOutside: cx => this.dismiss(cx) })
+      .child(frame(t, up).child(sentence).child(request));
   }
 }
