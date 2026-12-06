@@ -42,6 +42,7 @@
       {"do": "space-sessions.hints", "settle": 0.5}, {"keyboard": "terminal", "for": 1.0}
      ]},
     {"name": "sidebar-hints-then-right", "mod": "space-sessions", "about": "After Cmd+G gives the Spaces sidebar the keyboard, Ctrl+Right moves it back to the terminal",
+     "known_failure": "Herdr: pane.go doesn't start from a focusable mod that took the keyboard with handle.focus() (B3)",
      "steps": [
       {"do": "space-sessions.hints", "settle": 0.5}, {"keyboard": "space-sessions"},
       {"do": "pane.go", "args": {"direction": "right"}}, {"keyboard": "terminal", "for": 1.0}, {"pane": "{home_pane}"}

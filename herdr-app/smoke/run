@@ -205,10 +205,12 @@ class Window:
         # Look presets and Look tryout find look.py, looks/, frost and settings.base.json two folders
         # above their own folder, which in the test home is the app home. Copies, so nothing writes
         # into the repo. frost is a stub: it would render wallpapers.
-        shutil.copyfile(APP_DIR / "look.py", self.app / "look.py")
-        shutil.copyfile(APP_DIR / "settings.base.json", self.app / "settings.base.json")
-        if (APP_DIR / "looks").is_dir():
-            shutil.copytree(APP_DIR / "looks", self.app / "looks")
+        # New session's projects.py imports machine.py from there too, which reads machines/.
+        for name in ("look.py", "settings.base.json", "machine.py"):
+            shutil.copyfile(APP_DIR / name, self.app / name)
+        for name in ("looks", "machines"):
+            if (APP_DIR / name).is_dir():
+                shutil.copytree(APP_DIR / name, self.app / name)
         # The wallpaper picker runs ~/dotfiles/herdr-app/frost. The made-up home has a stub there and
         # no other part of a checkout.
         (self.home / "dotfiles/herdr-app").mkdir(parents=True)
@@ -303,7 +305,8 @@ class Window:
             raise Skip("Herdr.app isn't installed here")
         if not herdr_running():
             raise Skip("Herdr isn't running")
-        args = ["open", "-g", "-n", "-a", str(APP)]
+        # By absolute path: the test PATH starts with the stub `open`.
+        args = ["/usr/bin/open", "-g", "-n", "-a", str(APP)]
         for key, value in self.env().items():
             args += ["--env", f"{key}={value}"]
         r = subprocess.run(args, capture_output=True, text=True, env=self.env())
@@ -802,9 +805,21 @@ class Runner:
             result.update(ok=False, error="the test window stopped answering (timeout)")
         result["shots"] = [s for s in ctx.get("shots", []) if s]
         result["seconds"] = round(time.time() - started, 1)
-        self.results.append(result)
         mark = "PASS" if result["ok"] else "FAIL"
-        print(f"{mark} {name} ({result['seconds']}s)" + ("" if result["ok"] else f"\n     {result['error']}"), flush=True)
+        known = check.get("known_failure")
+        if known:
+            # A bug outside the mods (in Herdr itself) that the check documents. It doesn't fail the run,
+            # and a pass says the bug is gone, so the check can lose its known_failure.
+            result["known_failure"] = known
+            mark = "KNOWN" if not result["ok"] else "FIXED"
+            if mark == "FIXED":
+                result["error"] = "passed: the known failure is gone, remove known_failure from the check"
+            result["ok"] = True
+        self.results.append(result)
+        detail = f"\n     {result['error']}" if result.get("error") else ""
+        if mark == "KNOWN":
+            detail += f"\n     known failure: {known}"
+        print(f"{mark} {name} ({result['seconds']}s){detail}", flush=True)
         return result["ok"]
 
     def reset(self):
