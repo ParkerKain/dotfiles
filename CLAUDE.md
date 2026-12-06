@@ -45,7 +45,7 @@ It runs the Python test discoveries, `node --test`, a syntax check of every mod 
 | `.config/git/` | Shared git ignore rules, also used on Omarchy. |
 | `.tmux.conf`, `.tmux/`, `.config/tmuxinator/` | tmux and tmuxinator. tmux is still installed. |
 | `.pi/` | Pi extensions, linked into `~/.pi/shared/extensions/`. |
-| `herdr/` | The retired Herdr terminal app's config and scripts. `train` still reaches the old `herdr` CLI through training-ops, and the Herdr app plays `herdr/sounds/rising-two-note.mp3`. |
+| `herdr/` | The retired Herdr terminal app's config and scripts. `train` still reaches the old `herdr` CLI through training-ops, and the Herdr app plays `herdr/sounds/wood-knock.mp3` (made by `make-wood-knock.py` beside it). |
 | `tests/` | Old tmux and Pi shell tests. No runner calls them. |
 | `Brewfile` | Homebrew packages and casks (`brew bundle`). |
 | `ruff.toml` | Lint rules for the Python here. |

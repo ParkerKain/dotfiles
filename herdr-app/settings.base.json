@@ -1,8 +1,8 @@
 {
   "sounds": {
     "enabled": true,
-    "done": "~/dotfiles/herdr/sounds/rising-two-note.mp3",
-    "blocked": "~/dotfiles/herdr/sounds/rising-two-note.mp3"
+    "done": "~/dotfiles/herdr/sounds/wood-knock.mp3",
+    "blocked": "~/dotfiles/herdr/sounds/wood-knock.mp3"
   },
   "font": "Iosevka Nerd Font Mono",
   "font_ligatures": true,

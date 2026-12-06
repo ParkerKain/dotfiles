@@ -82,7 +82,7 @@ class LinkTest(unittest.TestCase):
         # Settings: shared look merged in, Herdr's own zoom kept, ~ expanded.
         settings = json.loads((self.herdr / "settings.json").read_text())
         self.assertEqual((settings["zoom"], settings["theme"], settings["font_ligatures"]), (1.5, BASE_THEME, True))
-        self.assertEqual(settings["sounds"]["done"], f"{self.tmp}/dotfiles/herdr/sounds/rising-two-note.mp3")
+        self.assertEqual(settings["sounds"]["done"], f"{self.tmp}/dotfiles/herdr/sounds/wood-knock.mp3")
         self.assertNotIn("font_size", settings)
         # Layout: a written copy with Jobs but none of the work Mac's panels.
         parker = self.herdr / "layouts/Parker.json"
