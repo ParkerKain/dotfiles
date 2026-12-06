@@ -1,12 +1,19 @@
 {
   "place": "none",
   "title": "New Omarchy session",
-  "overlay": { "width": 680, "height": 540 },
+  "overlay": {
+    "kind": "window",
+    "frame": "none",
+    "width": 1,
+    "height": 1
+  },
   "palette": [
     {
       "title": "New Omarchy session",
       "command": "mod.open",
-      "args": { "name": "remote-session" },
+      "args": {
+        "name": "remote-session"
+      },
       "words": "omarchy remote machine ssh tailscale linux personal codex new session"
     }
   ]

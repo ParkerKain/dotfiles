@@ -1,17 +1,22 @@
 // remote-session: New Omarchy session (Cmd+Shift+H). Omarchy's Tailscale SSH runs in check mode,
 // so after each check period ssh waits on a browser sign-in and Herdr shows the machine as
-// unreachable. This dialog probes ssh, opens the sign-in link and waits on it, reconnects Herdr,
-// then offers Omarchy's folders and agents and opens the session in a new space there.
-// The dialog stays open while it waits, because closing an overlay ends the mod's script.
+// unreachable. This probes ssh, opens the sign-in link and waits on it, reconnects Herdr, then
+// offers Omarchy's folders and agents and opens the session in a new space there.
+// It stays open while it waits, because closing an overlay ends the mod's script.
 // remote.py does the ssh work. The machine comes from this machine's manifest ([remote]).
+//
+// The dialog is a command line that drops from the top edge of the window: agent, model, effort
+// and folder are slots in one sentence, followed by the first message. Tab moves between slots,
+// and Up and Down spin the focused slot like a drum, with its neighbors ghosted above and below.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, knownAgents, props, run, theme, window as appWindow } from "herdr";
+import { appHome, checking, closeOverlay, exec, knownAgents, props, run, settings, theme, window as appWindow } from "herdr";
+import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
+import { alpha } from "./color.js";
 
 const HELPER = `${appHome()}/mods/remote-session/remote.py`;
 // A Python with tomllib (3.11+): Homebrew's on the Mac, the system one on Linux.
 const PYTHONS = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3"];
-const MAX_FOLDERS = 8;
 // Agents offered here, in order, when the remote has them. A plain shell is always offered.
 const AGENTS = ["codex", "claude", "pi"];
 // Models offered per agent, first is the default, as in the session launcher.
@@ -67,10 +72,21 @@ async function helper(action, timeout = 30000) {
   return { error: lastError || "No Python 3.11 found." };
 }
 
+// The strip: 60px tall at rest, and five 26px rows while a slot spins.
+const STRIP_W = 1120;
+const REST_H = 60, OPEN_H = 150, ROW_H = 26;
+const SLIDE_MS = 180;
+// Slots in sentence order. The message comes last and has the keyboard when the strip opens.
+const SLOTS = ["agent", "model", "effort", "folder", "message"];
+const tilde = folder => String(folder ?? "").replace(/^\/(home|Users)\/[^/]+/, "~");
+const slug = name => String(name ?? "").toLowerCase().replace(/\s+/g, "-");
+// How many neighbors a drum of n options shows above and below the choice without repeating one.
+const ghosts = n => ({ above: Math.min(2, Math.floor((n - 1) / 2)), below: Math.min(2, Math.ceil((n - 1) / 2)) });
+
 export default class RemoteSession extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
-    this.phase = "checking";  // checking | login | connecting | ready | starting | error
+    this.phase = "checking";  // checking | login | connecting | ready | error
     this.status = "Checking Omarchy…";
     this.error = "";
     this.login = "";
@@ -79,12 +95,20 @@ export default class RemoteSession extends View {
     this.folder = null;
     this.agents = [];
     this.agent = null;
+    this.slot = "message";
     // Model and effort per agent, so switching agents keeps each one's choice.
     this.modelLists = { ...MODELS };
     this.choices = { claude: defaultChoice("claude", MODELS.claude), codex: defaultChoice("codex", MODELS.codex) };
-    this.message = InputState.new({ placeholder: "First message (optional)" });
+    this.message = InputState.new({ placeholder: "first message, optional" });
     this.message.on("submit", (_e, cx) => this.start(cx));
+    // The strip mounts above the window's edge and slides down a frame later.
+    this.shown = checking();
+    this.closing = false;
+    this.handle.focus();
+    const field = trackFocus(this.message);
+    holdKeyboard(cx, () => this.closing || this.handle.is_focused() || field.focused, () => this.takeKeyboard());
     if (checking()) return;
+    cx.timer.after(30, cx => { this.shown = true; cx.notify(); });
     this.connect(cx);
   }
 
@@ -93,8 +117,16 @@ export default class RemoteSession extends View {
     cx.notify();
   }
 
-  close() {
-    closeOverlay(props().overlay);
+  takeKeyboard() {
+    (this.phase === "ready" && this.slot === "message" ? this.message : this.handle).focus();
+  }
+
+  // Esc and a click outside: the strip slides back up, then the overlay closes.
+  dismiss(cx) {
+    if (this.closing) return;
+    this.closing = true;
+    cx.notify();
+    cx.timer.after(SLIDE_MS + 30, () => closeOverlay(props().overlay));
   }
 
   connect(cx) {
@@ -127,8 +159,7 @@ export default class RemoteSession extends View {
       const shell = agents.find(a => a.shell && a.installed);
       const list = [...offered, ...(shell ? [shell] : [])];
       const preferred = folders.find(f => f.folder.endsWith(target.default_folder.replace(/^~/, ""))) ?? folders[0] ?? null;
-      this.set(cx, { phase: "ready", status: "", folders: folders.slice(0, MAX_FOLDERS), folder: preferred,
-        agents: list, agent: list[0] ?? null });
+      this.set(cx, { phase: "ready", status: "", folders, folder: preferred, agents: list, agent: list[0] ?? null, slot: "message" });
       this.message.focus();
     });
   }
@@ -143,10 +174,63 @@ export default class RemoteSession extends View {
 
   fail(cx, error) {
     this.set(cx, { phase: "error", error: String(error), status: "" });
+    this.handle.focus();
+  }
+
+  // The slots this agent has. Pi and a plain shell take no model or effort.
+  slots() {
+    return this.choices[this.agent?.key] ? SLOTS : ["agent", "folder", "message"];
+  }
+
+  // A slot's options: the list, where the choice sits in it, how to label one and how to pick one.
+  options(slot) {
+    const key = this.agent?.key;
+    const choice = this.choices[key];
+    if (slot === "agent") return { list: this.agents, at: this.agents.indexOf(this.agent),
+      label: a => (a.shell ? a.name.toLowerCase() : a.key), set: a => { this.agent = a; } };
+    if (slot === "folder") return { list: this.folders, at: this.folders.indexOf(this.folder),
+      label: f => tilde(f.folder), set: f => { this.folder = f; } };
+    if (!choice) return null;
+    if (slot === "model") return { list: this.modelLists[key], at: this.modelLists[key].findIndex(m => m.id === choice.model.id),
+      label: m => slug(m.name), set: m => this.pickModel(key, m) };
+    const efforts = effortsFor(key, choice.model);
+    if (slot === "effort") return { list: efforts, at: efforts.indexOf(choice.effort),
+      label: e => e, set: e => { this.choices[key] = { ...this.choices[key], effort: e }; } };
+    return null;
+  }
+
+  focusSlot(slot, cx) {
+    this.slot = slot;
+    this.takeKeyboard();
+    cx.notify();
+  }
+
+  // Tab and Shift+Tab, and Left and Right outside the message.
+  move(step, cx) {
+    const slots = this.slots();
+    const at = Math.max(0, slots.indexOf(this.slot));
+    this.focusSlot(slots[(at + step + slots.length) % slots.length], cx);
+  }
+
+  // Up and Down: the focused slot turns to the option above or below, wrapping at the ends.
+  spin(step, cx) {
+    const o = this.options(this.slot);
+    if (!o?.list.length) return;
+    o.set(o.list[(Math.max(0, o.at) + step + o.list.length) % o.list.length]);
+    cx.notify();
+  }
+
+  // A number key picks that option of the focused slot. Returns true when the key was used.
+  pickNumber(n, cx) {
+    const o = this.options(this.slot);
+    if (!o?.list[n - 1]) return false;
+    o.set(o.list[n - 1]);
+    cx.notify();
+    return true;
   }
 
   start(cx) {
-    if (this.phase !== "ready" || !this.folder) return;
+    if (this.phase !== "ready" || !this.folder || this.closing) return;
     const agent = this.agent;
     // Codex must run without its shared daemon in Herdr, or hc can't nest its children.
     // knownAgents usually includes --no-daemon already, and Codex rejects it twice.
@@ -155,62 +239,113 @@ export default class RemoteSession extends View {
     const task = this.message.value().trim();
     run("space.new", { name: this.folder.name, folder: this.folder.folder, machine: this.target.machine,
       ...(argv ? { argv } : {}), ...(task && argv ? { task } : {}) });
-    this.close();
+    closeOverlay(props().overlay);
+  }
+
+  onKey(e, cx) {
+    const plain = !e.modifiers.platform && !e.modifiers.control && !e.modifiers.alt;
+    if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); return; }
+    if (this.phase === "error" && e.key === "enter") { this.connect(cx); cx.stop_propagation(); return; }
+    if (this.phase !== "ready") return;
+    if (e.key === "enter") { this.start(cx); cx.stop_propagation(); return; }
+    if (e.key === "tab" && plain) { this.move(e.modifiers.shift ? -1 : 1, cx); cx.stop_propagation(); return; }
+    if (this.slot === "message" || !plain) return;
+    if (e.key === "left" || e.key === "right") this.move(e.key === "left" ? -1 : 1, cx);
+    else if (e.key === "up" || e.key === "down") this.spin(e.key === "up" ? -1 : 1, cx);
+    else if (/^[1-9]$/.test(e.key)) { if (!this.pickNumber(Number(e.key), cx)) return; }
+    else return;
+    cx.stop_propagation();
+  }
+
+  // One slot of the sentence. At rest it is the choice in its color. While any slot spins, every
+  // slot is five rows tall so the choices stay on one line, and the focused one shows its neighbors.
+  slotView(t, name, color, open) {
+    const o = this.options(name);
+    if (!o || o.at < 0) return null;
+    const focus = open && this.slot === name;
+    const n = o.list.length;
+    const item = k => o.list[(o.at + k + n * 2) % n];
+    const text = name === "effort"
+      ? h_flex().items_center().gap(7)
+        .child(h_flex().items_center().gap(2).children(o.list.map((_, i) => div().w(8).h(12).rounded(1.5)
+          .bg(i <= o.at ? (focus ? t.accent_foreground : color) : alpha(focus ? t.accent_foreground : color, 0.25))
+          .opacity(i === o.at || i > o.at ? 1 : 0.6))))
+        .child(div().child(o.label(item(0))))
+      : div().child(o.label(item(0)));
+    const now = h_flex().id(`slot-${name}`).h(ROW_H).items_center().cursor_pointer().rounded(5).text_size(18)
+      .when(focus, el => el.px(9).bg(color).font_semibold().text_color(t.accent_foreground))
+      .when(!focus, el => el.text_color(color).hover(s => s.bg(t.hover)))
+      .child(text)
+      .on_click((_e, cx) => this.focusSlot(name, cx));
+    if (!open) return now;
+    const show = ghosts(n);
+    const ghost = k => {
+      const shown = focus && (k < 0 ? -k <= show.above : k <= show.below);
+      if (!shown) return div().h(ROW_H);
+      return h_flex().id(`ghost-${name}-${k}`).h(ROW_H).items_center().px(9).cursor_pointer().rounded(5)
+        .text_size(15).text_color(alpha(color, Math.abs(k) === 1 ? 0.62 : 0.3)).hover(s => s.text_color(color))
+        .child(o.label(item(k)))
+        .on_click((_e, cx) => { o.set(item(k)); cx.notify(); });
+    };
+    return v_flex().flex_none().child(ghost(-2)).child(ghost(-1)).child(now).child(ghost(1)).child(ghost(2));
   }
 
   render() {
     const t = theme();
-    const key = (k) => div().px(5).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).child(k);
-    const chip = (id, label, selected, onClick) => h_flex().id(id).items_center().cursor_pointer().px(12).py(6).rounded(8)
-      .border_1().border_color(selected ? t.accent : t.border).bg(selected ? t.hover : t.raised)
-      .text_size(14).text_color(selected ? t.foreground : t.muted)
-      .hover(s => s.bg(t.hover)).child(label).on_click((_e, cx) => { onClick(); cx.notify(); });
-    const button = (id, label, onClick) => div().id(id).cursor_pointer().px(10).py(4).rounded(6).border_1()
-      .border_color(t.border).bg(t.raised).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
+    const ready = this.phase === "ready";
+    const open = ready && this.slot !== "message";
+    const up = !this.shown || this.closing;
+    const slide = { duration: SLIDE_MS, easing: up ? "ease-in" : "ease-out" };
+    const key = k => div().px(4).rounded(3).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(k);
+    const hints = (...pairs) => h_flex().flex_none().items_center().gap(5).text_size(10.5).text_color(t.dim)
+      .children(pairs.flatMap(([k, label]) => [key(k), div().child(label)]));
+    const tag = div().flex_none().px(7).py(1).rounded(4).border_1().border_color(alpha(t.ansi3, 0.7))
+      .text_size(11).text_color(t.ansi3).child((this.target?.label ?? "Omarchy").toLowerCase());
+    const link = (id, label, onClick) => div().id(id).flex_none().cursor_pointer().px(8).py(2).rounded(5).border_1()
+      .border_color(t.border).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
       .child(label).on_click((_e, cx) => onClick(cx));
-    const section = (label, body) => v_flex().gap(8)
-      .child(div().text_size(12).text_color(t.dim).child(label))
-      .child(h_flex().flex_wrap().gap(8).children(body));
 
-    const title = h_flex().items_center().justify_between()
-      .child(div().text_size(18).text_color(t.foreground).child(`New ${this.target?.label ?? "Omarchy"} session`))
-      .child(h_flex().items_center().gap(5).text_size(11).text_color(t.dim)
-        .when(this.phase === "ready", el => el.child(key("↵")).child("start"))
-        .child(key("esc")).child("close"));
-
-    const root = v_flex().id("remote-session").track_focus(this.handle).w_full().h_full().px(24).py(20).gap(18).bg(t.popover)
-      .on_key_down((e, cx) => {
-        if (e.key === "escape") { this.close(); cx.stop_propagation(); }
-        if (e.key === "enter" && this.phase === "ready") { this.start(cx); cx.stop_propagation(); }
-      })
-      .child(title);
+    let strip = h_flex().id("strip").relative().flex_none().w(STRIP_W).max_w("96%").h(open ? OPEN_H : REST_H)
+      .items_center().gap(16).px(18).overflow_hidden().font_family(settings().font || "monospace")
+      .bg(t.popover).border_1().border_color(t.border).rounded(10).shadow_xl()
+      .top(up ? -(OPEN_H + 20) : 10).opacity(up ? 0 : 1).transition("top", slide).transition("opacity", slide)
+      // A press on the strip is not a click outside.
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(tag);
 
     if (this.phase === "error") {
-      return root
-        .child(div().text_size(14).text_color(t.blocked).child(this.error))
-        .child(h_flex().gap(8).child(button("retry", "Try again", cx => this.connect(cx))));
+      strip = strip
+        .child(div().flex_1().min_w(0).truncate().text_size(15).text_color(t.blocked).child(this.error))
+        .child(link("retry", "Try again", cx => this.connect(cx)))
+        .child(hints(["↵", "try again"], ["esc", "close"]));
+    } else if (!ready) {
+      strip = strip
+        .child(div().flex_1().min_w(0).truncate().text_size(15).text_color(t.working).child(this.status))
+        .when(Boolean(this.login), el => el.child(link("reopen", "Open sign-in again", () => openLink(this.login))))
+        .child(hints(["esc", "close"]));
+    } else {
+      const word = text => div().flex_none().text_size(18).text_color(alpha(t.dim, 0.6)).child(text);
+      const slots = [["agent", t.ansi3], ["model", t.ansi6], ["effort", t.ansi13]]
+        .map(([name, color]) => this.slotView(t, name, color, open)).filter(Boolean);
+      strip = strip
+        .children(slots)
+        .child(word("in"))
+        .child(this.slotView(t, "folder", t.ansi2, open) ?? word("no folders"))
+        .child(h_flex().id("message").flex_1().min_w(0).items_center().gap(9).text_size(18)
+          .on_mouse_down("left", (_e, cx) => { if (this.slot !== "message") this.focusSlot("message", cx); })
+          .child(div().text_color(t.accent).child("❯"))
+          .child(div().flex_1().min_w(0).child(Input.new(this.message))))
+        .child(open ? hints(["⇥", "slot"], ["↑↓", "spin"], ["↵", "start"]) : hints(["⇥", "slots"], ["↵", "start"]));
     }
-    if (this.phase !== "ready") {
-      return root
-        .child(div().text_size(14).text_color(t.working).child(this.status))
-        .when(Boolean(this.login), el => el
-          .child(div().text_size(11).text_color(t.dim).child(this.login))
-          .child(h_flex().gap(8).child(button("reopen", "Open sign-in again", () => openLink(this.login)))));
-    }
-    const agentKey = this.agent?.key;
-    const choice = this.choices[agentKey];
-    return root
-      .child(section("Folder", this.folders.map(f =>
-        chip(`folder-${f.folder}`, f.name, this.folder === f, () => { this.folder = f; }))))
-      .child(section("Agent", this.agents.map(a =>
-        chip(`agent-${a.key}`, a.name, this.agent === a, () => { this.agent = a; }))))
-      .when(Boolean(choice), el => el
-        .child(section("Model", this.modelLists[agentKey].map(m =>
-          chip(`model-${m.id}`, m.name, choice.model.id === m.id, () => { this.pickModel(agentKey, m); }))))
-        .child(section("Effort", effortsFor(agentKey, choice.model).map(e =>
-          chip(`effort-${e}`, e, choice.effort === e, () => { this.choices[agentKey] = { ...choice, effort: e }; })))))
-      .child(h_flex().items_center().gap(10).px(12).py(10).rounded(8).border_1().border_color(t.input).bg(t.background)
-        .child(div().text_size(15).text_color(t.accent).child("❯"))
-        .child(div().flex_1().text_size(15).child(Input.new(this.message))));
+
+    // The whole window: the space around the strip is a click outside. A window overlay, so Esc
+    // reaches the mod and the strip can slide back up. Windows have no dim, so the mod draws its own.
+    return v_flex().id("remote-session").track_focus(this.handle).size_full().items_center()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => this.dismiss(cx))
+      .on_key_down((e, cx) => this.onKey(e, cx))
+      .child(div().id("backdrop").absolute().inset_0().bg("#0b0a1466").opacity(up ? 0 : 1).transition("opacity", slide))
+      .child(strip);
   }
 }
