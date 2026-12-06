@@ -82,6 +82,17 @@ const SLIDE_MS = 180;
 // Slots in sentence order. The message comes last and has the keyboard when the strip opens.
 const SLOTS = ["agent", "model", "effort", "folder", "message"];
 const tilde = folder => String(folder ?? "").replace(/^\/(home|Users)\/[^/]+/, "~");
+// A folder as the sentence shows it: the whole path when it is short, otherwise its last
+// folders behind an ellipsis, so the name that matters survives a narrow window.
+const FOLDER_CHARS = 30;
+function shortFolder(folder) {
+  const path = tilde(folder);
+  if (path.length <= FOLDER_CHARS) return path;
+  const parts = path.split("/").filter(Boolean);
+  let out = parts.pop() ?? path;
+  while (parts.length && out.length + parts.at(-1).length + 3 <= FOLDER_CHARS) out = `${parts.pop()}/${out}`;
+  return `…/${out}`;
+}
 const slug = name => String(name ?? "").toLowerCase().replace(/\s+/g, "-");
 // How many neighbors a drum of n options shows above and below the choice without repeating one.
 // What changed between two strings: the inserted text and how many characters were removed.
@@ -223,7 +234,7 @@ export default class RemoteSession extends View {
     if (slot === "agent") return { list: this.agents, at: this.agents.indexOf(this.agent),
       label: a => (a.shell ? a.name.toLowerCase() : a.key), set: a => { this.agent = a; } };
     if (slot === "folder") return { list: this.folders, at: this.folders.indexOf(this.folder),
-      label: f => tilde(f.folder), set: f => { this.folder = f; } };
+      label: f => shortFolder(f.folder), set: f => { this.folder = f; } };
     if (!choice) return null;
     if (slot === "model") return { list: this.modelLists[key], at: this.modelLists[key].findIndex(m => m.id === choice.model.id),
       label: m => slug(m.name), set: m => this.pickModel(key, m) };
@@ -312,8 +323,11 @@ export default class RemoteSession extends View {
           .bg(i <= o.at ? (focus ? t.accent_foreground : color) : alpha(focus ? t.accent_foreground : color, 0.25))
           .opacity(i === o.at || i > o.at ? 1 : 0.6))))
         .child(div().child(o.label(item(0))))
-      : div().child(o.label(item(0)));
+      : div().min_w(0).truncate().child(o.label(item(0)));
+    // The folder is the one slot that gives way when the window is narrow.
+    const shrink = name === "folder";
     const now = h_flex().id(`slot-${name}`).h(ROW_H).items_center().cursor_pointer().rounded(5).text_size(18)
+      .when(shrink, el => el.min_w(0).max_w("100%")).when(!shrink, el => el.flex_none())
       .when(focus, el => el.px(9).bg(color).font_semibold().text_color(t.accent_foreground))
       .when(!focus, el => el.text_color(color).hover(s => s.bg(t.hover)))
       .child(text)
@@ -324,11 +338,13 @@ export default class RemoteSession extends View {
       const shown = focus && (k < 0 ? -k <= show.above : k <= show.below);
       if (!shown) return div().h(ROW_H);
       return h_flex().id(`ghost-${name}-${k}`).h(ROW_H).items_center().px(9).cursor_pointer().rounded(5)
+        .when(shrink, el => el.min_w(0).max_w("100%"))
         .text_size(15).text_color(alpha(color, Math.abs(k) === 1 ? 0.62 : 0.3)).hover(s => s.text_color(color))
-        .child(o.label(item(k)))
+        .child(div().min_w(0).truncate().child(o.label(item(k))))
         .on_click((_e, cx) => { o.set(item(k)); cx.notify(); });
     };
-    return v_flex().flex_none().child(ghost(-2)).child(ghost(-1)).child(now).child(ghost(1)).child(ghost(2));
+    return v_flex().items_start().when(shrink, el => el.flex_1().min_w(0)).when(!shrink, el => el.flex_none())
+      .child(ghost(-2)).child(ghost(-1)).child(now).child(ghost(1)).child(ghost(2));
   }
 
   render() {
@@ -368,18 +384,20 @@ export default class RemoteSession extends View {
       line = line
         .children(slots)
         .child(word("in"))
-        .child(this.slotView(t, "folder", t.ansi2, open) ?? word("no folders"))
-        .child(div().flex_1())
-        .child(open ? hints(["⇥", "slot"], ["↑↓", "spin"], ["↵", "start"])
-          : hints(["⇥", "slots"], [mac ? "⌘↵" : "Ctrl+↵", "start"]));
+        .child(this.slotView(t, "folder", t.ansi2, open) ?? word("no folders"));
     }
 
-    // The message has its own section under the sentence, and grows as it is written.
-    const message = h_flex().id("message").flex_none().w_full().items_start().gap(9).px(18).py(12)
-      .border_t(1).border_color(alpha(t.border, 0.7)).bg(alpha(t.background, 0.5)).text_size(15)
+    // The message has its own section under the sentence, and grows as it is written. The key
+    // hints sit under it, so the sentence has the whole width of a narrow window to itself.
+    const message = v_flex().id("message").flex_none().w_full().gap(6).px(18).pt(12).pb(8)
+      .border_t(1).border_color(alpha(t.border, 0.7)).bg(alpha(t.background, 0.5))
       .on_mouse_down("left", (_e, cx) => { if (this.slot !== "message") this.focusSlot("message", cx); })
-      .child(div().flex_none().text_color(open ? t.dim : t.accent).child("❯"))
-      .child(div().flex_1().min_w(0).child(Textarea.new(this.message).w_full().text_color(t.foreground)));
+      .child(h_flex().items_start().gap(9).text_size(15)
+        .child(div().flex_none().text_color(open ? t.dim : t.accent).child("❯"))
+        .child(div().flex_1().min_w(0).child(Textarea.new(this.message).w_full().text_color(t.foreground))))
+      .child(h_flex().justify_end().child(open
+        ? hints(["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", "start"], ["esc", "close"])
+        : hints(["⇥", "slots"], [mac ? "⌘↵" : "ctrl ↵", "start"], ["esc", "close"])));
 
     const strip = v_flex().id("strip").relative().flex_none().w(STRIP_W).max_w("96%").overflow_hidden()
       .bg(t.popover).border_1().border_color(t.border).rounded(10).shadow_xl()
