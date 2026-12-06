@@ -42,10 +42,8 @@ def track_fields(source):
     shim = ['import { tracked as __smokeTracked } from "./smoke-fields.js";']
     shim += [f'const {local} = __smokeTracked("{imported}", __smoke_{local});' for imported, local in found]
     # Imports are hoisted, so the shim can sit above them; the consts must come before first use.
-    last = None
-    for last in re.finditer(r'^import\b[^;]*?from\s*"[^"]+";?[ \t]*$|^import\s*"[^"]+";?[ \t]*$', source, re.M | re.S):
-        pass
-    cut = last.end() if last else 0
+    imports = list(re.finditer(r'^import\b[^;]*?from\s*"[^"]+";?[ \t]*$|^import\s*"[^"]+";?[ \t]*$', source, re.M | re.S))
+    cut = imports[-1].end() if imports else 0
     return source[:cut] + "\n" + "\n".join(shim) + "\n" + source[cut:]
 
 

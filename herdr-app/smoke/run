@@ -29,6 +29,7 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True              # agent-wt merge refuses a run that leaves files in the worktree
 HERE = Path(__file__).resolve().parent
 APP_DIR = HERE.parent                      # herdr-app/
 sys.path.insert(0, str(HERE))
@@ -41,6 +42,16 @@ STATE = Path.home() / ".local/state/herdr-smoke"   # short on purpose: the core'
 SESSION = "smoke"
 DEMO_TOOLS = ("ops-tasks", "day-view", "artifacts", "factory", "lock-in", "claude-usage", "session-context")
 SKIP = 3
+# Toasts are overlays that close themselves; a check never has to wait for one.
+TOASTS = ("parker-toast", "toast", "demo-quiet")
+# First on the test window's PATH. `open` would launch a browser, `ssh` would start a Tailscale sign-in,
+# and the agents would start real sessions.
+STUBS = {
+    "open": 'echo "smoke: open $*" >> "$HOME/stub.log"',
+    "ssh": 'echo "smoke: ssh $*" >> "$HOME/stub.log"; echo "ssh: smoke run has no network" >&2; exit 255',
+    "claude": 'echo "smoke: claude $*" >> "$HOME/stub.log"; exec sleep 600',
+    "codex": 'echo "smoke: codex $*" >> "$HOME/stub.log"; exec sleep 600',
+}
 
 
 class Skip(Exception):
@@ -115,6 +126,11 @@ class Window:
         if link.returncode:
             raise Failed(f"link.py failed in the test home:\n{link.stdout[-1500:]}{link.stderr[-1500:]}")
         (self.home / ".local/bin/job").symlink_to(APP_DIR / "jobs/job")
+        # Programs a mod might start that must never run for real from a test: they answer and do nothing.
+        for name, body in STUBS.items():
+            stub = self.home / ".local/bin" / name
+            stub.write_text(f"#!/bin/sh\n{body}\n")
+            stub.chmod(0o755)
         # The window starts its core from ~/.local/bin, so the made-up home needs the installed one.
         for name in ("herdr-core", "hc"):
             real = Path.home() / ".local/bin" / name
@@ -128,18 +144,24 @@ class Window:
         for name in manifest.get("mods", []):
             self.mods[name] = APP_DIR / "mods" / name
         if self.kit:
-            for name in manifest.get("external_mods", []):
-                if (self.kit / "herdr-mods" / name).is_dir():
-                    self.mods[name] = self.kit / "herdr-mods" / name
-            cache = self.kit / "herdr-mods/report-review-cache"
-            if cache.is_dir():
-                self.mods["report-review-cache"] = cache
+            # Every kit mod, including the ones opened as panes (Ask, Draft review) that no layout lists.
+            for folder in sorted((self.kit / "herdr-mods").iterdir()):
+                if (folder / "mod.json").is_file():
+                    self.mods[folder.name] = folder
             demo = self.kit / "tools/demo-data/demo_data.py"
             if demo.is_file():
+                # Each CLI a panel reads is the kit's fake-data script behind a shim that logs the call,
+                # so a check can tell that a refresh really read again.
+                real = self.home / ".local/share/smoke-real"
+                real.mkdir(parents=True)
+                (self.home / "calls").mkdir()
                 for tool in DEMO_TOOLS:
-                    for folder in (".local/bin", ".local/share/herdr-demo/bin"):
-                        (self.home / folder / tool).symlink_to(demo)
-                (self.home / "go/bin/ops-tasks").symlink_to(demo)
+                    (real / tool).symlink_to(demo)
+                    shim = f'#!/bin/sh\necho "$*" >> "{self.home}/calls/{tool}.log"\nexec "{real / tool}" "$@"\n'
+                    for folder in (".local/bin", ".local/share/herdr-demo/bin") + (("go/bin",) if tool == "ops-tasks" else ()):
+                        path = self.home / folder / tool
+                        path.write_text(shim)
+                        path.chmod(0o755)
         for name, src in self.mods.items():
             instrument.instrument(src, self.app / "mods" / name)
 
@@ -149,15 +171,20 @@ class Window:
             import link as linker
             for layout in (self.app / "layouts").glob("*.json"):
                 tree = json.loads(layout.read_text())
-                target = layout.resolve()
-                layout.unlink()
+                layout.unlink()             # link.py's link into the repo: replace it, never write through it
                 layout.write_text(json.dumps(linker.drop_panels(tree, missing), indent=2))
-                del target
 
         # Wrapped mods report the values named here (wrapper.js). Only a mod can set shared state once the
         # window is up, so every check's watch list goes in before it starts.
         (self.app / "shared.json").write_text(json.dumps({"frame.welcomed": "finished", "smoke.watch": self.watch}))
-        (self.app / "window.json").write_text(json.dumps({"state": "windowed", "bounds": [40.0, 40.0, 1500.0, 950.0]}))
+        # The size of the window you work in, so panels lay out as they do for you.
+        window = {"state": "windowed", "bounds": [0.0, 33.0, 1512.0, 948.0]}
+        try:
+            real = json.loads((Path.home() / ".config/herdr-app/window.json").read_text())
+            window = {**window, **{k: real[k] for k in ("bounds", "display") if k in real}}
+        except (OSError, ValueError):
+            pass
+        (self.app / "window.json").write_text(json.dumps(window))
 
     # --- starting and stopping ---------------------------------------------
 
@@ -366,10 +393,17 @@ class Runner:
         return status
 
     def step(self, step, ctx):
+        step = json.loads(json.dumps(step).replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home))
+                          .replace("{home_pane}", self.home_pane).replace("{home_terminal}", self.home_terminal)
+                          .replace("{new_pane}", str((ctx.get("last") or {}).get("pane", ""))))
+        if step.get("last_terminal"):       # act on the terminal the check opened most recently
+            newest = [t["address"] for t in (self.w.hc("ls") or {}).get("terminals", []) if t.get("address") != self.home_terminal]
+            if not newest:
+                raise Failed("expected a second terminal, but only the first one exists")
+            step.setdefault("args", {})["terminal"] = newest[-1]
         if "do" in step:
             self.log(f"do {step['do']} {step.get('args', '')}")
-            args = json.loads(json.dumps(step.get("args") or {}).replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home)))
-            ctx["last"] = self.w.do(step["do"], args)
+            ctx["last"] = self.w.do(step["do"], step.get("args") or {}, check=not step.get("may_fail"))
             time.sleep(step.get("settle", 0.25))
         elif "keyboard" in step:
             if "for" in step:
@@ -379,7 +413,7 @@ class Runner:
         elif "overlay" in step:
             want, deadline = step["overlay"], time.time() + step.get("within", 4)
             while True:
-                overlays = self.w.status().get("overlays", [])
+                overlays = [o for o in self.w.status().get("overlays", []) if o not in TOASTS]
                 ok = (not overlays) if want is None else (want in overlays)
                 if ok:
                     break
@@ -399,6 +433,19 @@ class Runner:
                 if time.time() > deadline:
                     raise Failed(f"{mod} state: wanted {want}, have {bad}")
                 time.sleep(0.15)
+        elif "mark_calls" in step:
+            ctx[step["mark_calls"]] = {tool: len(self.calls(tool)) for tool in DEMO_TOOLS}
+        elif "called" in step:
+            tool, deadline = step["called"], time.time() + step.get("within", 5)
+            start = ctx[step["since"]].get(tool, 0) if "since" in step else 0
+            while True:
+                new = [c for c in self.calls(tool)[start:] if step.get("with", "") in c]
+                if len(new) >= step.get("times", 1):
+                    break
+                if time.time() > deadline:
+                    raise Failed(f"{tool} was not run again{' with ' + step['with'] if step.get('with') else ''} "
+                                 f"within {step.get('within', 5)}s ({len(new)} new calls)")
+                time.sleep(0.15)
         elif "remember" in step:
             ctx[step["remember"]] = self.snapshot()
         elif "cwd" in step:
@@ -408,9 +455,9 @@ class Runner:
         elif "wait" in step:
             time.sleep(step["wait"])
         elif "write" in step:
-            path = Path(step["write"].replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home)))
+            path = Path(step["write"])
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(step["text"])
+            path.write_text(step["text"] if isinstance(step["text"], str) else json.dumps(step["text"]))
         elif "focus_unchanged" in step:
             before, now = ctx[step["focus_unchanged"]], self.snapshot()
             for key in ("space", "tab", "focused_pane"):
@@ -419,20 +466,26 @@ class Runner:
         else:
             raise Failed(f"unknown step {step}")
 
+    def calls(self, tool):
+        try:
+            return (self.w.home / "calls" / f"{tool}.log").read_text().splitlines()
+        except OSError:
+            return []
+
     def snapshot(self):
         status = self.w.status()
         return {"space": status.get("space"), "tab": status.get("tab"), "focused_pane": status.get("focused_pane"),
-                "terminals": sorted(t["id"] for t in (self.w.hc("ls") or {}).get("terminals", []) if isinstance(t, dict) and "id" in t)}
+                "terminals": sorted(t["address"] for t in (self.w.hc("ls") or {}).get("terminals", []) if isinstance(t, dict) and "address" in t)}
 
     def check_cwd(self, step, ctx):
         """The terminal made since `since` must have started in the wanted folder."""
-        want = os.path.realpath(step["cwd"].replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home)))
+        want = os.path.realpath(step["cwd"])
         deadline = time.time() + step.get("within", 6)
         while True:
             listing = (self.w.hc("ls") or {}).get("terminals", [])
-            new = [t for t in listing if isinstance(t, dict) and t.get("id") not in ctx[step["since"]]["terminals"]]
+            new = [t for t in listing if isinstance(t, dict) and t.get("address") not in ctx[step["since"]]["terminals"]]
             if new:
-                got = os.path.realpath(new[-1].get("cwd") or new[-1].get("folder") or "")
+                got = os.path.realpath(new[-1].get("cwd") or "")
                 if got == want:
                     return
                 if time.time() > deadline:
@@ -465,27 +518,37 @@ class Runner:
 
     def reset(self):
         """Back to one space, one tab, one terminal with the keyboard, no overlays, side panel closed."""
-        status = self.w.status()
-        for overlay in status.get("overlays", []):
-            self.w.do("overlay.close", {"id": overlay}, check=False)
-            self.w.do("overlay.close", {"id": f"mod-{overlay}"}, check=False)
+        for _ in range(8):                  # overlay.close with no id closes the top dialog
+            if not self.w.status().get("overlays"):
+                break
+            self.w.do("overlay.close", {}, check=False)
+            # A keyed window only closes by its own id, which its probe reports.
+            for key, value in self.w.shared().items():
+                if key.startswith("smoke.kb.") and isinstance(value, dict) and value.get("overlay"):
+                    self.w.do("overlay.close", {"id": value["overlay"]}, check=False)
+            time.sleep(0.25)
+        left = [o for o in self.w.status().get("overlays", []) if o not in TOASTS]
+        if left:
+            raise Failed(f"couldn't close {left} left open by an earlier check")
         self.w.do("layout.hide", {"id": "panel"}, check=False)
-        listing = self.w.ls() or {}
-        spaces = listing.get("spaces", []) if isinstance(listing, dict) else []
-        home_tab = self.home_tab
-        for space in spaces:
+        # A fresh tab with one terminal for every check, so a split or a mod pane an earlier check left
+        # can't change where Ctrl+arrow goes.
+        made = self.w.do("tab.new", {"name": "check", "folder": str(self.w.work)})
+        self.home_tab, self.home_terminal = made["tab"], made["terminal"]
+        for space in (self.w.ls() or {}).get("spaces", []):
             for tab in space.get("tabs", []):
-                if tab.get("id") != home_tab:
+                if tab.get("id") != self.home_tab:
                     self.w.do("tab.close", {"id": tab["id"], "confirmed": True}, check=False)
-        self.w.do("tab.select", {"id": home_tab}, check=False)
         self.w.do("pane.focus", {"terminal": self.home_terminal}, check=False)
-        time.sleep(0.3)
+        time.sleep(0.5)
+        self.home_pane = self.w.status()["focused_pane"]
 
     def open_home(self):
         self.w.do("layout.switch", {"name": "Parker"})
         made = self.w.do("space.new", {"name": "smoke", "folder": str(self.w.work)})
         self.home_tab, self.home_terminal = made["tab"], made["terminal"]
         time.sleep(1.5)
+        self.home_pane = self.w.status()["focused_pane"]
 
 
 def compare(have, want):
@@ -497,6 +560,47 @@ def compare(have, want):
     return have == want
 
 
+# The hold: long enough for a redraw or a reload to take the keyboard back.
+HOLD = 1.2
+
+
+def side_panel(c):
+    """A side panel: opening it leaves the keyboard in the terminal, Ctrl+Right moves onto it, a refresh
+    keeps it there, and closing it from the keyboard hands the keyboard back."""
+    toggle, mod = {"do": f"my-tabs.panel-{c['panel']}", "settle": 0.5}, c["mod"]
+    right, left = ({"do": "pane.go", "args": {"direction": d}} for d in ("right", "left"))
+    # "reads": the CLI the panel loads from. Cmd+R must run it again, the first time and every time.
+    reads = c.get("reads")
+    reread = [{"called": reads, "since": "calls", "within": 6}] if reads else []
+    refresh = [{"mark_calls": "calls"}, {"do": "my-tabs.refresh"}, *reread]
+    return [toggle, {"keyboard": "terminal", "for": HOLD}, *([{"called": reads, "within": 8}] if reads else []), {"shot": "open"},
+            *refresh,
+            right, {"keyboard": mod, "for": HOLD}, {"shot": "focused"},
+            *refresh, {"keyboard": mod, "for": HOLD},
+            left, {"keyboard": "terminal", "for": HOLD},
+            right, {"keyboard": mod},
+            toggle, {"keyboard": "terminal", "for": HOLD}]
+
+
+def overlay(c):
+    """A window or dialog: it opens with the keyboard, keeps it while a pane opens and closes behind it,
+    and closing it hands the keyboard back to the terminal."""
+    mod = c["mod"]
+    toggle = {"do": "mod.open", "args": {"name": mod}, "settle": 0.6}
+    name = c.get("overlay", mod)
+    steps = [toggle, {"overlay": name}, {"keyboard": c.get("keyboard", mod), "for": HOLD}, {"shot": "open"}]
+    if c.get("churn", True):
+        steps += [{"do": "pane.split", "args": {"direction": "down", "pane": "{home_pane}"}, "settle": 0.5},
+                  {"keyboard": c.get("keyboard", mod), "for": 2.2},
+                  {"do": "terminal.kill", "args": {}, "last_terminal": True, "settle": 0.5},
+                  {"keyboard": c.get("keyboard", mod), "for": 2.2}]
+    close = c.get("close") or [toggle]
+    return steps + close + [{"overlay": None}, {"keyboard": "terminal", "for": HOLD}]
+
+
+TEMPLATES = {"side-panel": side_panel, "overlay": overlay}
+
+
 def load_checks(kit):
     checks = []
     sources = [HERE / "panels.json"]
@@ -505,6 +609,8 @@ def load_checks(kit):
     for source in sources:
         for check in json.loads(source.read_text())["checks"]:
             check["_from"] = str(source)
+            if "template" in check:
+                check["steps"] = check.get("before", []) + TEMPLATES[check["template"]](check) + check.get("after", [])
             checks.append(check)
     return checks
 

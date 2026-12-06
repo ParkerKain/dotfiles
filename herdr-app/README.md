@@ -117,3 +117,9 @@ To enable **Codex Personal** on the Mac's usage limits, put Omarchy's machine na
 herdr-app/test/run
 ```
 
+`smoke/run` is the live check. It opens every panel from these mods and the kit's in a second Herdr window with fake data, and checks who has the keyboard, that nothing errors, where new terminals start and that Cmd+R reads again. `agent-wt merge` runs it when a change touches a mod, layout or keys file. [smoke/README.md](smoke/README.md) explains how it works and how to add a panel.
+
+```sh
+herdr-app/smoke/run
+```
+

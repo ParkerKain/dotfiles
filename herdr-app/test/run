@@ -38,7 +38,7 @@ esm_check() {
   local f bad=0
   while IFS= read -r f; do
     node --input-type=module --check <"$f" || { echo "syntax error: $f"; bad=1; }
-  done < <(git ls-files 'mods/*.js' 'lib/*.js' | grep -v '/test/')
+  done < <(git ls-files 'mods/*.js' 'lib/*.js' 'smoke/*.js' | grep -v '/test/')
   return $bad
 }
 step js esm_check

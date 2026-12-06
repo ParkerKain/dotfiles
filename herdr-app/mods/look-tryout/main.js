@@ -126,6 +126,9 @@ export default class LookTryout extends View {
     }
     this.handle = cx.focus_handle();
     this.handle.focus();
+    // The key's own overlay closes just after it opens this window, and Herdr then hands the keyboard
+    // to the pane underneath, so the window opened without it. Take it back while that settles.
+    for (const ms of [60, 200, 500]) cx.timer.after(ms, () => { if (!this.done && !this.handle.is_focused()) this.handle.focus(); });
     holdKeyboard(cx, () => this.done || this.handle.is_focused(), () => this.handle.focus());
     this.layout = shared("layout");
     this.frosted = this.layout === "Frosted";
