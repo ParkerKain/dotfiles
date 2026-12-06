@@ -1,6 +1,7 @@
 // run-once: runs one command in an interactive zsh (so .zshrc functions like demo-on and
 // demo-off exist), then closes. It is the command line strip with the command as its sentence.
 // Up and Down cycle recent commands, and on failure the output stays visible.
+import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
 import { View, div } from "gpui-kit";
 import { h_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, exec, home, props, settings, theme } from "herdr";
@@ -17,7 +18,9 @@ export default class RunOnce extends View {
     this.input = InputState.new({ placeholder: "demo-on, demo-off, ..." });
     this.input.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.run(this.input.value(), cx));
+    const field = trackFocus(this.input);
     this.input.focus();
+    holdKeyboard(cx, () => this.closing || this.handle.is_focused() || field.focused, () => this.input.focus());
     // The strip mounts above the window's edge and slides down a frame later.
     this.shown = checking();
     this.closing = false;
@@ -66,7 +69,7 @@ export default class RunOnce extends View {
   render() {
     const t = theme();
     const up = !this.shown || this.closing;
-    const sentence = line(t, false, settings().font)
+    const sentence = line(t, false, settings().font_family)
       .child(tag(t, "run"))
       .child(div().flex_none().text_size(18).text_color(this.busy ? t.working : t.accent).child(this.busy ? "…" : "❯"))
       .child(div().flex_1().min_w(0).text_size(18).child(Input.new(this.input)));

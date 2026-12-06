@@ -13,7 +13,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, knownAgents, props, run, settings, theme, window as appWindow } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
-import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, word, SLIDE_MS } from "./strip.js";
+import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, undoIndent, word, SLIDE_MS } from "./strip.js";
 
 const HELPER = `${appHome()}/mods/remote-session/remote.py`;
 // A Python with tomllib (3.11+): Homebrew's on the Mac, the system one on Linux.
@@ -117,7 +117,7 @@ export default class RemoteSession extends View {
       if (value === this.lastValue) return;
       // Tab inside the textarea indents before the key reaches this view. Undo it and move on a slot.
       if (this.phase === "ready" && isIndent(this.lastValue, value)) {
-        this.message.set_value(this.lastContent);
+        undoIndent(this.message, this.lastValue, this.lastContent);
         this.tabAt = Date.now();
         this.move(1, cx);
         return;
@@ -278,7 +278,8 @@ export default class RemoteSession extends View {
     if (this.phase === "error" && e.key === "enter") { this.connect(cx); cx.stop_propagation(); return; }
     if (this.phase !== "ready") return;
     // Enter is a new line in the message, so Cmd+Enter starts from there. On a slot, Enter starts too.
-    if (e.key === "enter" && (e.modifiers.platform || e.modifiers.control || this.slot !== "message")) { this.start(cx); cx.stop_propagation(); return; }
+    if (e.key === "enter" && (e.modifiers.platform || e.modifiers.control)) { this.start(cx); cx.stop_propagation(); return; }
+    if (e.key === "enter" && this.slot !== "message") { this.focusSlot("message", cx); cx.stop_propagation(); return; }
     // The textarea's own Tab indent is undone in init, which also moves the slot. Skip the key if it did.
     if (e.key === "tab" && plain) {
       if (Date.now() - (this.tabAt ?? 0) > 80) this.move(e.modifiers.shift ? -1 : 1, cx);
@@ -307,7 +308,7 @@ export default class RemoteSession extends View {
     const open = ready && this.slot !== "message";
     const up = !this.shown || this.closing;
     const mac = appWindow()?.platform !== "linux";
-    let sentence = line(t, open, settings().font).child(tag(t, (this.target?.label ?? "Omarchy").toLowerCase()));
+    let sentence = line(t, open, settings().font_family).child(tag(t, (this.target?.label ?? "Omarchy").toLowerCase()));
 
     if (this.phase === "error") {
       sentence = sentence
@@ -334,7 +335,7 @@ export default class RemoteSession extends View {
         .child(div().flex_none().text_color(open ? t.dim : t.accent).child("❯"))
         .child(div().flex_1().min_w(0).child(Textarea.new(this.message).w_full().text_color(t.foreground))))
       .child(h_flex().justify_end().child(open
-        ? hints(t, ["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", "start"], ["esc", "back"])
+        ? hints(t, ["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", "keep"], [mac ? "⌘↵" : "ctrl ↵", "start"])
         : hints(t, ["⇥", "slots"], [mac ? "⌘↵" : "ctrl ↵", "start"], ["esc", "close"])));
 
     return screen("remote-session", this.handle, up, { onKey: (e, cx) => this.onKey(e, cx), onOutside: cx => this.dismiss(cx) })

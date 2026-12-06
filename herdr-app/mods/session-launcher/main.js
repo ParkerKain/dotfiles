@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, knownAgents, nextCommand, pickFolder, props, readTextFile, settings, theme, window as appWindow, writeTextFile } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
-import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, word } from "./strip.js";
+import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, turn, undoIndent, word } from "./strip.js";
 
 // Prompt-driven session launcher (mod.open, Cmd+Shift+N). It is a command line that drops from
 // the top edge of the window: agent, model, effort and repo are slots in one sentence, with the
@@ -168,7 +168,7 @@ export default class SessionLauncher extends View {
       if (value === this.lastValue) return;
       // Tab inside the textarea indents before the key reaches this view. Undo it and move on a slot.
       if (!this.busy && isIndent(this.lastValue, value)) {
-        this.input.set_value(this.lastContent);
+        undoIndent(this.input, this.lastValue, this.lastContent);
         this.tabAt = Date.now();
         this.move(1, cx);
         return;
@@ -353,7 +353,7 @@ export default class SessionLauncher extends View {
   pickNumber(n, cx) {
     const slot = this.slot;
     const o = this.options(slot);
-    if (!o?.list[n - 1]) return false;
+    if (this.busy || !o?.list[n - 1]) return false;
     o.set(o.list[n - 1], cx);
     if (slot === "model") this.focusSlot("effort", cx);
     else if (slot === "effort") this.focusSlot("message", cx);
@@ -553,8 +553,10 @@ export default class SessionLauncher extends View {
     // Ctrl+V pastes an image, as in Claude Code. ⌘V reaches pasteImage through the textarea's paste_other.
     // On Linux Ctrl+V is the textarea's own paste, which already reaches paste_other.
     if (mac() && key === "v" && e.modifiers.control && !e.modifiers.platform) { this.pasteImage(cx); cx.stop_propagation(); return; }
-    // Enter is a new line in the request, so Cmd+Enter starts from there. On a slot, Enter starts too.
-    if (key === "enter" && (e.modifiers.platform || e.modifiers.control || this.slot !== "message")) { this.start(cx); cx.stop_propagation(); return; }
+    // Enter is a new line in the request, so Cmd+Enter starts, from a slot too. Enter on a slot
+    // keeps the choice and goes back to the request, so a half-written request never starts.
+    if (key === "enter" && (e.modifiers.platform || e.modifiers.control)) { this.start(cx); cx.stop_propagation(); return; }
+    if (key === "enter" && this.slot !== "message") { this.focusSlot("message", cx); cx.stop_propagation(); return; }
     // The textarea's own Tab indent is undone in init, which also moves the slot. Skip the key if it did.
     if (key === "tab" && plain) {
       if (Date.now() - (this.tabAt ?? 0) > 80) this.move(e.modifiers.shift ? -1 : 1, cx);
@@ -588,7 +590,7 @@ export default class SessionLauncher extends View {
     const open = this.slot !== "message";
     const up = !this.shown || this.closing || this.leaving;
     const canStart = !this.busy && Boolean(this.text.trim());
-    const sentence = line(t, open, settings().font)
+    const sentence = line(t, open, settings().font_family)
       .child(tag(t, this.task ? "task" : "new"))
       .children(["agent", "model", "effort"].map(name => this.slotView(t, name, open)).filter(Boolean))
       .child(word(t, "in"))
@@ -610,7 +612,7 @@ export default class SessionLauncher extends View {
         .child(link(t, "change-folder", "Change folder", cx => this.changeFolder(cx)))
         .when(Boolean(this.override), el => el.child(link(t, "auto", "Auto", cx => { if (!this.busy) { this.override = null; this.scheduleRoute(cx); } })))
         .child(this.busy ? div().flex_none().text_size(11).text_color(t.working).child("Starting…")
-          : open ? hints(t, ["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", canStart ? "start" : "needs a request"], ["esc", "back"])
+          : open ? hints(t, ["⇥", "slot"], ["↑↓", "spin"], ["1-9", "pick"], ["↵", "keep"], [startKey, canStart ? "start" : "needs a request"])
             : hints(t, ["⇥", "slots"], [startKey, canStart ? (this.error ? "retry" : "start") : "needs a request"], ["esc", "close"])));
 
     return screen("session-launcher", this.handle, up, { onKey: (e, cx) => this.onKey(e, cx), onOutside: cx => this.dismiss(cx) })

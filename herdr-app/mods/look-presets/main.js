@@ -1,6 +1,7 @@
 // look-presets: the saved looks in herdr-app/looks/ (theme, fonts, Frosted wallpaper), as one
 // spinning slot in the command line strip. Up and Down turn it and Enter switches to the look. herdr-app/look.py does the work: `look.py save <slug>` adds a preset from the
 // look showing now, and `look.py apply <slug>` is what Enter runs.
+import { holdKeyboard } from "./hold-keyboard.js";
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, props, settings, theme, themes } from "herdr";
@@ -10,6 +11,7 @@ export default class LookPresets extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.handle.focus();
+    holdKeyboard(cx, () => this.closing || this.handle.is_focused(), () => this.handle.focus());
     this.items = [];
     this.current = null;
     this.sel = 0;
@@ -79,7 +81,7 @@ export default class LookPresets extends View {
     const x = this.items[this.sel];
     const c = palette[x?.theme] ?? {};
     const swatch = col => div().w(14).h(14).rounded(3).bg(col ?? t.border).border_1().border_color(t.border);
-    let sentence = line(t, true, settings().font).child(tag(t, "look"));
+    let sentence = line(t, true, settings().font_family).child(tag(t, "look"));
     if (x) {
       sentence = sentence
         .child(slot(t, { name: "look", color: t.ansi2, list: this.items, at: this.sel, label: i => i.name ?? i.slug, open: true, focus: true,

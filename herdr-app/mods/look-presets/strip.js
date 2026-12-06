@@ -118,3 +118,11 @@ export const isIndent = (prev, next) => {
   const d = diff(prev, next);
   return d.removed === 0 && /^(\t| {2,8})$/.test(d.inserted);
 };
+// Undo that indent and put the caret back where it was before the Tab.
+export function undoIndent(input, prev, content) {
+  const d = diff(prev, input.value());
+  const sel = input.selected_range();
+  const back = n => (n > d.at ? Math.max(d.at, n - d.inserted.length) : n);
+  input.set_value(content);
+  if (sel) input.set_selected_range({ start: back(sel.start), end: back(sel.end) });
+}
