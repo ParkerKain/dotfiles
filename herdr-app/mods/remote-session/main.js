@@ -20,20 +20,20 @@ const HELPER = `${appHome()}/mods/remote-session/remote.py`;
 const PYTHONS = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3"];
 // Agents offered here, in order, when the remote has them. A plain shell is always offered.
 const AGENTS = ["codex", "claude", "pi"];
-// Models offered per agent, first is the default, as in the session launcher.
+// Models offered per agent, weakest to strongest, with the default marked, as in the session launcher.
 // Claude uses the CLI's family aliases. Codex's list is replaced by the remote's model cache when it reads.
 const MODELS = {
   claude: [
-    { id: "opus", name: "Opus" },
-    { id: "sonnet", name: "Sonnet" },
-    { id: "fable", name: "Fable" },
-    { id: "haiku", name: "Haiku" }
+    { id: "haiku", name: "Haiku 5.5" },
+    { id: "sonnet", name: "Sonnet 5.5" },
+    { id: "opus", name: "Opus 5.5", default: true },
+    { id: "fable", name: "Fable 5.2" }
   ],
   codex: [
-    { id: "gpt-6.2-sol", name: "Sol 6.2" },
-    { id: "gpt-6.2-astra", name: "Astra 6.2" },
+    { id: "gpt-6-luna", name: "Luna 6", efforts: ["low", "medium", "high", "xhigh", "max"] },
     { id: "gpt-6.1-terra", name: "Terra 6.1" },
-    { id: "gpt-6-luna", name: "Luna 6", efforts: ["low", "medium", "high", "xhigh", "max"] }
+    { id: "gpt-6.2-sol", name: "Sol 6.2", default: true },
+    { id: "gpt-6.2-astra", name: "Astra 6.2" }
   ]
 };
 const EFFORTS = {
@@ -43,7 +43,7 @@ const EFFORTS = {
 const DEFAULT_EFFORT = "medium";
 const effortsFor = (key, model) => model.efforts ?? EFFORTS[key];
 const defaultChoice = (key, models) => {
-  const model = models[0];
+  const model = models.find(m => m.default) ?? models[0];
   const efforts = effortsFor(key, model);
   return { model, effort: efforts.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : efforts[0] };
 };

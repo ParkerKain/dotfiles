@@ -36,22 +36,23 @@ const STOP = new Set(["the", "and", "for", "with", "this", "that", "from", "into
 
 const baseName = folder => String(folder ?? "").replace(/\/+$/, "").split("/").pop();
 
-// Models the launcher offers for each agent, in the order their number keys pick them.
-// The first entry in each list is the default, and both default to medium effort.
-// Claude uses the CLI's family aliases, which always start the newest model in that family.
+// Models the launcher offers for each agent, weakest to strongest, in the order their number keys pick them.
+// The entry marked default is the default, and both default to medium effort.
+// Claude uses the CLI's family aliases, which always start the newest model in that family,
+// so bump the version in each name when a new model lands.
 // Codex's list is replaced by codexModels() from Codex's own model cache when that file reads.
 const MODELS = {
   claude: [
-    { id: "opus", name: "Opus" },
-    { id: "sonnet", name: "Sonnet" },
-    { id: "fable", name: "Fable" },
-    { id: "haiku", name: "Haiku" }
+    { id: "haiku", name: "Haiku 5.5" },
+    { id: "sonnet", name: "Sonnet 5.5" },
+    { id: "opus", name: "Opus 5.5", default: true },
+    { id: "fable", name: "Fable 5.2" }
   ],
   codex: [
-    { id: "gpt-6.2-sol", name: "Sol 6.2" },
-    { id: "gpt-6.2-astra", name: "Astra 6.2" },
+    { id: "gpt-6-luna", name: "Luna 6", efforts: ["low", "medium", "high", "xhigh", "max"] },
     { id: "gpt-6.1-terra", name: "Terra 6.1" },
-    { id: "gpt-6-luna", name: "Luna 6", efforts: ["low", "medium", "high", "xhigh", "max"] }
+    { id: "gpt-6.2-sol", name: "Sol 6.2", default: true },
+    { id: "gpt-6.2-astra", name: "Astra 6.2" }
   ]
 };
 const EFFORTS = {
@@ -61,14 +62,22 @@ const EFFORTS = {
 const DEFAULT_EFFORT = "medium";
 const CODEX_CACHE = () => `${home()}/.codex/models_cache.json`;
 const defaultChoice = (agent, models = MODELS[agent]) => {
-  const model = models[0];
+  const model = models.find(m => m.default) ?? models[0];
   const efforts = effortsFor(agent, model);
   return { model, effort: efforts.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : efforts[0] };
 };
 const defaultModels = () => ({ claude: defaultChoice("claude"), codex: defaultChoice("codex") });
 const effortsFor = (agent, model) => model.efforts ?? EFFORTS[agent];
 
-// The newest model in each Codex family (Sol, Astra, Terra, Luna), in Codex's own menu order.
+// Codex families from weakest to strongest. A family not listed here sorts after them.
+const CODEX_FAMILIES = ["luna", "terra", "sol", "astra"];
+const familyRank = slug => {
+  const at = CODEX_FAMILIES.indexOf(String(slug).split("-").at(-1));
+  return at < 0 ? CODEX_FAMILIES.length : at;
+};
+
+// The newest model in each Codex family (Luna, Terra, Sol, Astra), weakest to strongest.
+// The default is the first model in Codex's own menu order.
 // Returns null when the cache is missing or unreadable, so the built-in list stays.
 function codexModels(text) {
   let models;
@@ -91,7 +100,9 @@ function codexModels(text) {
       return { id: m.slug, name: named ? `${named[2][0].toUpperCase()}${named[2].slice(1)} ${named[1]}` : (m.display_name ?? m.slug),
         ...(efforts.length ? { efforts } : {}) };
     });
-  return list.length ? list : null;
+  if (!list.length) return null;
+  list[0].default = true;
+  return list.sort((a, b) => familyRank(a.id) - familyRank(b.id));
 }
 
 // The flags that start each agent CLI on the chosen model and effort.

@@ -155,11 +155,11 @@ test('a model without the current effort falls back to medium', () => {
   mod.input = {focus() {}};
   const cx = {notify() {}};
   mod.toggleModelPicker(cx);
-  mod.pickNumber(1, cx);
+  mod.pickNumber(3, cx);
   mod.pickNumber(6, cx);
-  assert.equal(mod.models.codex.effort, 'ultra');
+  assert.deepEqual([mod.models.codex.model.id, mod.models.codex.effort], ['gpt-6.2-sol', 'ultra']);
   mod.toggleModelPicker(cx);
-  mod.pickNumber(4, cx);
+  mod.pickNumber(1, cx);
   assert.deepEqual([mod.models.codex.model.id, mod.models.codex.effort], ['gpt-6-luna', 'medium']);
 });
 
@@ -169,13 +169,13 @@ const cache = JSON.stringify({models: [
   {slug: 'gpt-7-sol', display_name: 'GPT-7-Sol', visibility: 'list', priority: 1, supported_reasoning_levels: [{effort: 'low'}, {effort: 'medium'}, {effort: 'ultra'}]},
   {slug: 'gpt-reserve', visibility: 'hide', priority: 0, supported_reasoning_levels: [{effort: 'medium'}]}]});
 
-test('Codex models come from its cache, newest per family, in its menu order', async () => {
+test('Codex models come from its cache, newest per family, weakest to strongest, with its menu default', async () => {
   const {mod, files} = setup();
   files.set(`${home}/.codex/models_cache.json`, cache);
   mod.models = {codex: {model: {id: 'gpt-6.2-sol'}, effort: 'medium'}};
   await mod.loadCodexModels({notify() {}});
   assert.equal(JSON.stringify(mod.modelList('codex').map(m => [m.id, m.name, m.efforts])),
-    JSON.stringify([['gpt-7-sol', 'Sol 7', ['low', 'medium', 'ultra']], ['gpt-7-luna', 'Luna 7', ['low', 'high']]]));
+    JSON.stringify([['gpt-7-luna', 'Luna 7', ['low', 'high']], ['gpt-7-sol', 'Sol 7', ['low', 'medium', 'ultra']]]));
   assert.equal(mod.models.codex.model.id, 'gpt-7-sol');
   assert.equal(mod.models.codex.effort, 'medium');
 });
@@ -183,7 +183,9 @@ test('Codex models come from its cache, newest per family, in its menu order', a
 test('a hand-picked Codex model survives the cache load, and a missing cache keeps the built-in list', async () => {
   const {mod, files} = setup();
   await mod.loadCodexModels({notify() {}});
-  assert.equal(mod.modelList('codex')[0].id, 'gpt-6.2-sol');
+  assert.equal(mod.modelList('codex').map(m => m.id).join(), 'gpt-6-luna,gpt-6.1-terra,gpt-6.2-sol,gpt-6.2-astra');
+  mod.agent = 'codex';
+  assert.equal(mod.choice().model.id, 'gpt-6.2-sol');
   files.set(`${home}/.codex/models_cache.json`, cache);
   mod.codexTouched = true;
   mod.models = {codex: {model: {id: 'gpt-7-luna'}, effort: 'medium'}};

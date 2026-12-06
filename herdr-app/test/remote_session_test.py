@@ -96,7 +96,7 @@ class ReconnectTest(unittest.TestCase):
 
 
 class CodexModelsTest(unittest.TestCase):
-    def test_newest_model_per_family_in_menu_order_with_efforts(self):
+    def test_newest_model_per_family_by_strength_with_menu_default(self):
         cache = {"models": [
             {"slug": "gpt-6.1-sol", "visibility": "list", "priority": 3},
             {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 1,
@@ -105,8 +105,8 @@ class CodexModelsTest(unittest.TestCase):
             {"slug": "internal", "visibility": "hide", "priority": 0},
         ]}
         self.assertEqual(remote.codex_models(__import__("json").dumps(cache)), [
-            {"id": "gpt-6.2-sol", "name": "Sol 6.2", "efforts": ["low", "high"]},
             {"id": "gpt-6-luna", "name": "Luna 6"},
+            {"id": "gpt-6.2-sol", "name": "Sol 6.2", "efforts": ["low", "high"], "default": True},
         ])
 
     def test_empty_when_the_cache_is_missing_or_broken(self):

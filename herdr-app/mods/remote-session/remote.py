@@ -141,9 +141,19 @@ def folders(ssh, s, run=subprocess.run):
     return [{"name": Path(p).name, "folder": p} for p in paths]
 
 
-def codex_models(text):
-    """The newest model in each Codex family, in Codex's menu order, as the dialog's model chips.
+# Codex families from weakest to strongest. A family not listed here sorts after them.
+CODEX_FAMILIES = ["luna", "terra", "sol", "astra"]
 
+
+def family_rank(slug):
+    family = slug.split("-")[-1]
+    return CODEX_FAMILIES.index(family) if family in CODEX_FAMILIES else len(CODEX_FAMILIES)
+
+
+def codex_models(text):
+    """The newest model in each Codex family, weakest to strongest, as the dialog's model chips.
+
+    The first model in Codex's menu order is marked as the default.
     Mirrors codexModels() in the session launcher. Returns [] when the cache is missing or unreadable.
     """
     try:
@@ -164,7 +174,10 @@ def codex_models(text):
         efforts = [lvl.get("effort") for lvl in m.get("supported_reasoning_levels") or [] if isinstance(lvl, dict) and lvl.get("effort")]
         out.append({"id": m["slug"], "name": f"{named[2].capitalize()} {named[1]}" if named else m.get("display_name", m["slug"]),
                     **({"efforts": efforts} if efforts else {})})
-    return out[:9]
+    out = out[:9]
+    if out:
+        out[0]["default"] = True
+    return sorted(out, key=lambda m: family_rank(m["id"]))
 
 
 def remote_codex_models(ssh, run=subprocess.run):
