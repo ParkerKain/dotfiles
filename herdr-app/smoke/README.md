@@ -15,7 +15,7 @@ herdr-app/smoke/run --kit <checkout>   # test another kit checkout's mods (a wor
 
 ## What it runs in
 
-- A second Herdr window started with `open -g`, so it stays behind your windows. It has its own home (`HERDR_APP_HOME`), its own herdr-core (`HC_SESSION=smoke`) and a made-up `$HOME`, all under `~/.local/state/herdr-smoke/r<pid>/` and removed afterwards. The path is short because the core's socket path is capped near 100 bytes.
+- A second Herdr window started with `open -g`, so it stays behind your windows. Herdr opens it at half the screen's width, so panels are narrower in the shots than in your window. It has its own home (`HERDR_APP_HOME`), its own herdr-core (`HC_SESSION=smoke`) and a made-up `$HOME`, all under `~/.local/state/herdr-smoke/r<pid>/` and removed afterwards. The path is short because the core's socket path is capped near 100 bytes.
 - The made-up home has the kit's fake Showcase data (`tools/demo-data`) under every CLI a panel reads, behind a shim that logs each call to `calls/<tool>.log`. `open`, `ssh`, `claude` and `codex` are stubs that do nothing. No check can reach your tasks, calendar, Ops, browser or Omarchy.
 - `link.py` links layouts, keys, settings and themes into the test home as it does for the Mac. Mods are copied in with a wrapper instead of linked.
 

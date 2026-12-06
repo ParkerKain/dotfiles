@@ -177,14 +177,6 @@ class Window:
         # Wrapped mods report the values named here (wrapper.js). Only a mod can set shared state once the
         # window is up, so every check's watch list goes in before it starts.
         (self.app / "shared.json").write_text(json.dumps({"frame.welcomed": "finished", "smoke.watch": self.watch}))
-        # The size of the window you work in, so panels lay out as they do for you.
-        window = {"state": "windowed", "bounds": [0.0, 33.0, 1512.0, 948.0]}
-        try:
-            real = json.loads((Path.home() / ".config/herdr-app/window.json").read_text())
-            window = {**window, **{k: real[k] for k in ("bounds", "display") if k in real}}
-        except (OSError, ValueError):
-            pass
-        (self.app / "window.json").write_text(json.dumps(window))
 
     # --- starting and stopping ---------------------------------------------
 
