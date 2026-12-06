@@ -285,21 +285,21 @@ const fields = read('smoke-fields.js').replace(/^export /gm, '');
 const orig = read('main.orig.js').replace('export default class ', 'const __Orig = class ');
 const wrap = read('main.js').replace('export default class ', 'globalThis.Wrapped = class ');
 const writes = {}, files = {};
-let focused = false;
+let focused = false, hang = false;
 const ctx = {
   console, Date, JSON, Promise, Proxy, Reflect, Object, Math, String, Boolean, Map, Set, Array, Number,
   View: class {}, div: () => null,
   __smoke_InputState: {new: () => ({on() {}, focus() {}, blur() {}})},
   appHome: () => '/app', checking: () => false, props: () => ({overlay: 'o7'}), shared: () => null,
   readTextFile: async p => files[p] ?? null,
-  writeTextFile: async (p, text, expected) => {
+  writeTextFile: (p, text, expected) => hang ? new Promise(() => {}) : (async () => {
     if ((files[p] ?? null) !== expected) throw new Error('stale');
     files[p] = text; writes[p] = (writes[p] ?? 0) + 1; return null;
-  },
+  })(),
 };
 vm.runInNewContext(`${fields}\nconst __smokeTracked = tracked;\n${orig}\nconst Mod = __Orig;\n${wrap}`, ctx);
 let tick;
-const cx = {focus_handle: () => ({is_focused: () => focused, focus() {}}), timer: {every(_ms, fn) { tick = fn; }}};
+const cx = {focus_handle: () => ({is_focused: () => focused, focus() {}}), timer: {every(_ms, fn) { tick = fn; }, after(_ms, fn) { setTimeout(fn, 1); }}};
 const view = new ctx.Wrapped();
 view.init({}, cx);
 const kb = () => JSON.parse(Object.entries(files).find(([p]) => p.startsWith('/app/data/smoke/kb.'))[1]);
@@ -308,8 +308,14 @@ const kb = () => JSON.parse(Object.entries(files).find(([p]) => p.startsWith('/a
   const first = kb();
   focused = true; tick(); await new Promise(r => setTimeout(r, 10));
   const second = kb();
+  // A write that never settles: later reports still go out once STUCK_MS has passed.
+  hang = true; focused = false; tick(); await new Promise(r => setTimeout(r, 10)); hang = false;
+  const realNow = Date.now; ctx.Date.now = () => realNow() + 2500;
+  tick(); await new Promise(r => setTimeout(r, 10));
+  const afterHang = kb();
+  ctx.Date.now = realNow;
   await view.close(cx);
-  console.log(JSON.stringify({first, second, closed: kb(), keys: Object.keys(files)}));
+  console.log(JSON.stringify({first, second, afterHang, closed: kb(), keys: Object.keys(files)}));
 })();
 """
 
@@ -334,6 +340,7 @@ class Wrapper(unittest.TestCase):
         # The handle took the keyboard: the old ask no longer counts.
         self.assertTrue(seen["second"]["handle"])
         self.assertIsNone(seen["second"]["asked"])
+        self.assertFalse(seen["afterHang"]["handle"], "a hung write stopped later reports")
         self.assertTrue(seen["closed"]["closed"])
         # One file per copy, keyed by the copy, under the app home's data folder.
         self.assertEqual(len(seen["keys"]), 1)
