@@ -91,13 +91,14 @@ export default class KeybindHelp extends View {
         .hover(el => el.bg(t.hover))
         .child(div().text_size(13).text_color(t.foreground).child(label))
         .child(h_flex().gap(5).children(keys.map((key, i) => div().id(`${action}-${i}`).px(7).py(3).rounded(5)
-          .bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(key))));
+          .bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.ansi6).child(key))));
     };
     const sections = GROUPS.map(([heading, entries]) => {
       const rows = entries.map(row).filter(Boolean);
       if (!rows.length) return null;
       return v_flex().id(heading).gap(2)
-        .child(div().px(10).pt(12).pb(4).text_size(11).font_semibold().text_color(t.accent).child(heading.toUpperCase()))
+        .child(h_flex().px(10).pt(12).pb(4).child(div().px(7).py(1).rounded(4).border_1().border_color(t.ansi3)
+          .text_size(11).text_color(t.ansi3).child(heading.toLowerCase())))
         .children(rows);
     }).filter(Boolean);
     return v_flex().id("keybind-help").track_focus(this.handle).size_full().bg(t.popover).text_color(t.foreground)
@@ -106,7 +107,8 @@ export default class KeybindHelp extends View {
       })
       .child(h_flex().items_center().justify_between().px(18).py(12).border_b(1).border_color(t.border)
         .child(div().text_size(15).font_semibold().child("My shortcuts"))
-        .child(div().text_size(11).text_color(t.dim).child("Esc to close")))
+        .child(h_flex().items_center().gap(5).text_size(10.5).text_color(t.dim)
+          .child(div().px(4).rounded(3).border_1().border_color(t.border).text_size(10).text_color(t.muted).child("esc")).child("close")))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar().px(12).py(6)
         .when(Boolean(this.error), el => el.child(div().p(10).text_color(t.blocked).child(this.error)))
         .when(!this.keys && !this.error, el => el.child(div().p(10).text_color(t.muted).child("Loading…")))

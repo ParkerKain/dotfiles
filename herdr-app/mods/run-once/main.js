@@ -1,9 +1,10 @@
-// run-once: a popup that runs one command in an interactive zsh (so .zshrc
-// functions like demo-on/demo-off exist), then closes. Up/down cycles recent
-// commands; on failure the output stays visible.
+// run-once: runs one command in an interactive zsh (so .zshrc functions like demo-on and
+// demo-off exist), then closes. It is the command line strip with the command as its sentence.
+// Up and Down cycle recent commands, and on failure the output stays visible.
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { closeOverlay, exec, home, props, theme } from "herdr";
+import { h_flex, InputState, Input } from "gpui-base";
+import { checking, closeOverlay, exec, home, props, settings, theme } from "herdr";
+import { frame, hints, line, link, screen, section, tag, SLIDE_MS } from "./strip.js";
 
 const recent = ["demo-on", "demo-off"];
 
@@ -17,6 +18,18 @@ export default class RunOnce extends View {
     this.input.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.run(this.input.value(), cx));
     this.input.focus();
+    // The strip mounts above the window's edge and slides down a frame later.
+    this.shown = checking();
+    this.closing = false;
+    if (!checking()) cx.timer.after(30, cx => { this.shown = true; cx.notify(); });
+  }
+
+  // Esc and a click outside: the strip slides back up, then the overlay closes.
+  dismiss(cx) {
+    if (this.busy || this.closing) return;
+    this.closing = true;
+    cx.notify();
+    cx.timer.after(SLIDE_MS + 30, () => closeOverlay(props().overlay));
   }
 
   recall(step, cx) {
@@ -52,28 +65,25 @@ export default class RunOnce extends View {
 
   render() {
     const t = theme();
-    const key = (k) => div().px(5).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).child(k);
-    const chip = (name) => h_flex().id(`chip-${name}`).items_center().gap(6).cursor_pointer().px(10).py(5).rounded(7)
-      .border_1().border_color(t.border).bg(t.raised).text_size(13).text_color(t.foreground)
-      .hover(s => s.bg(t.hover))
-      .child(div().text_color(t.accent).child("❯"))
-      .child(name)
-      .on_click((_e, cx) => { this.input.set_value(name); this.run(name, cx); });
-    return v_flex().id("run-once").track_focus(this.handle).w_full().h_full().px(14).py(12).gap(10).bg(t.popover)
-      .on_key_down((e, cx) => {
-        if (e.key === "escape" && !this.busy) { closeOverlay(props().overlay); cx.stop_propagation(); }
+    const up = !this.shown || this.closing;
+    const sentence = line(t, false, settings().font)
+      .child(tag(t, "run"))
+      .child(div().flex_none().text_size(18).text_color(this.busy ? t.working : t.accent).child(this.busy ? "…" : "❯"))
+      .child(div().flex_1().min_w(0).text_size(18).child(Input.new(this.input)));
+    return screen("run-once", this.handle, up, {
+      onOutside: cx => this.dismiss(cx),
+      onKey: (e, cx) => {
+        if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); }
         if (e.key === "up") { this.recall(1, cx); cx.stop_propagation(); }
         if (e.key === "down") { this.recall(-1, cx); cx.stop_propagation(); }
-      })
-      .child(h_flex().items_center().gap(10).px(10).py(7).rounded(8).border_1()
-        .border_color(this.error ? t.blocked : t.input).bg(t.background)
-        .child(div().text_size(15).text_color(this.busy ? t.working : t.accent).child(this.busy ? "…" : "❯"))
-        .child(div().flex_1().text_size(15).child(Input.new(this.input))))
-      .child(h_flex().items_center().justify_between()
-        .child(h_flex().gap(8).child(chip("demo-on")).child(chip("demo-off")))
-        .child(h_flex().items_center().gap(5).text_size(11).text_color(t.dim)
-          .child(this.busy ? div().text_color(t.working).child("Running…") : div().child(""))
-          .when(!this.busy, el => el.child(key("↵")).child("run").child(key("↑↓")).child("recent").child(key("esc")).child("close"))))
-      .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error)));
+      } })
+      .child(frame(t, up, 620).child(sentence)
+        .child(section(t, "recent")
+          .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
+          .child(h_flex().items_center().justify_between().gap(8)
+            .child(h_flex().items_center().gap(6).children(["demo-on", "demo-off"].map(name =>
+              link(t, `recent-${name}`, name, cx => { this.input.set_value(name); this.run(name, cx); }))))
+            .child(this.busy ? div().text_size(11).text_color(t.working).child("Running…")
+              : hints(t, ["↑↓", "recent"], ["↵", "run"], ["esc", "close"])))));
   }
 }

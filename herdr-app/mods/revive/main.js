@@ -118,12 +118,15 @@ export default class Revive extends View {
     const rows = this.visible();
     const current = rows[this.selected];
     const kindColor = { claude: t.accent, codex: t.done, shell: t.muted };
-    const key = (k) => div().px(5).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).child(k);
+    const tint = /^#[0-9a-f]{6}$/i.test(t.ansi2 ?? "") ? `${t.ansi2}47` : t.selected;
+    const key = (k) => div().px(4).rounded(3).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(k);
 
     const row = (r, i) => {
       const sel = i === this.selected;
-      return v_flex().id(`row-${r.address}`).gap(2).px(10).py(7).rounded(7).cursor_pointer()
-        .bg(sel ? t.selected : t.popover).hover(s => s.bg(sel ? t.selected : t.hover))
+      // The selected row is tinted in the folder color of the command line strip, with a bar at its left.
+      return v_flex().id(`row-${r.address}`).relative().gap(2).px(10).py(7).rounded(7).cursor_pointer()
+        .bg(sel ? tint : t.popover).hover(s => s.bg(sel ? tint : t.hover))
+        .when(sel, el => el.child(div().absolute().left(0).top(8).bottom(8).w(2).rounded(1).bg(t.ansi2)))
         .on_click((_e, cx) => { if (this.selected === i) this.restore(cx); else { this.selected = i; cx.notify(); } })
         .child(h_flex().items_center().gap(8)
           .child(div().flex_none().w(46).text_size(11).text_color(kindColor[r.kind]).child(KINDS[r.kind]))
@@ -163,7 +166,7 @@ export default class Revive extends View {
         .child(preview))
       .child(h_flex().items_center().justify_between().text_size(11).text_color(t.dim)
         .child(div().text_color(this.error ? t.blocked : t.dim).child(this.error || (this.busy ? "Restoring…" : `${rows.length} killed in the last 7 days`)))
-        .child(h_flex().items_center().gap(5)
+        .child(h_flex().items_center().gap(5).text_size(10.5)
           .child(key("↑↓")).child("select").child(key("↵")).child("restore").child(key("⌘⌫")).child("hide").child(key("esc")).child("close")));
   }
 }

@@ -6,9 +6,16 @@ const vm = require('node:vm');
 const root = join(__dirname, '..');
 function load(name, overrides = {}) {
   const main = readFileSync(join(root, 'mods', name, 'main.js'), 'utf8');
-  // The mod's own modules (import ... from "./x.js") go in first, exports stripped.
-  const local = [...main.matchAll(/^import .* from "\.\/(.+\.js)";$/gm)]
-    .map(m => readFileSync(join(root, 'mods', name, m[1]), 'utf8').replace(/^export /gm, '')).join('\n');
+  // The mod's own modules (import ... from "./x.js"), and the ones those import, go in first,
+  // each once, imports and exports stripped.
+  const seen = new Set();
+  const modules = text => [...text.matchAll(/^import .* from "\.\/(.+\.js)";$/gm)].flatMap(m => {
+    if (seen.has(m[1])) return [];
+    seen.add(m[1]);
+    const source = readFileSync(join(root, 'mods', name, m[1]), 'utf8');
+    return [...modules(source), source.replace(/^import .*;\n/gm, '').replace(/^export /gm, '')];
+  });
+  const local = modules(main).join('\n');
   const code = local + '\n' + main
     .replace(/^import .*;\n/gm, '').replace('export default class ', 'globalThis.Mod = class ');
   const context = {View: class {}, home: () => '/home/parker', appHome: () => '/config',

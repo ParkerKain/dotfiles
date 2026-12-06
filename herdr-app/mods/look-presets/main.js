@@ -1,9 +1,10 @@
-// look-presets: the saved looks in herdr-app/looks/ (theme, fonts, Frosted wallpaper), with Enter
-// to switch to one. herdr-app/look.py does the work: `look.py save <slug>` adds a preset from the
+// look-presets: the saved looks in herdr-app/looks/ (theme, fonts, Frosted wallpaper), as one
+// spinning slot in the command line strip. Up and Down turn it and Enter switches to the look. herdr-app/look.py does the work: `look.py save <slug>` adds a preset from the
 // look showing now, and `look.py apply <slug>` is what Enter runs.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, props, theme, themes } from "herdr";
+import { appHome, checking, closeOverlay, exec, props, settings, theme, themes } from "herdr";
+import { frame, hints, line, screen, section, slot, tag, turn, SLIDE_MS } from "./strip.js";
 
 export default class LookPresets extends View {
   init(_props, cx) {
@@ -13,7 +14,11 @@ export default class LookPresets extends View {
     this.current = null;
     this.sel = 0;
     this.error = "";
+    // The strip mounts above the window's edge and slides down a frame later.
+    this.shown = checking();
+    this.closing = false;
     if (checking()) return;
+    cx.timer.after(30, cx => { this.shown = true; cx.notify(); });
     cx.spawn(async cx => {
       try {
         // look.py sits two folders above this mod's real folder (herdr-app/mods/look-presets).
@@ -48,44 +53,51 @@ export default class LookPresets extends View {
     closeOverlay(props().overlay);
   }
 
+  // Esc and a click outside: the strip slides back up, then the overlay closes.
+  dismiss(cx) {
+    if (this.closing) return;
+    this.closing = true;
+    cx.notify();
+    cx.timer.after(SLIDE_MS + 30, () => closeOverlay(props().overlay));
+  }
+
+  onKey(e, cx) {
+    const k = e.key;
+    if (k === "escape") this.dismiss(cx);
+    else if ((k === "down" || k === "j") && this.items.length) { this.sel = this.items.indexOf(turn(this.items, this.sel, 1)); cx.notify(); }
+    else if ((k === "up" || k === "k") && this.items.length) { this.sel = this.items.indexOf(turn(this.items, this.sel, -1)); cx.notify(); }
+    else if (/^[1-9]$/.test(k) && this.items[Number(k) - 1]) { this.sel = Number(k) - 1; cx.notify(); }
+    else if (k === "enter") this.apply(this.sel);
+    else return;
+    cx.stop_propagation();
+  }
+
   render() {
     const t = theme();
+    const up = !this.shown || this.closing;
     const palette = Object.fromEntries(themes().map(th => [th.name, th.colors]));
-    const key = s => div().px(5).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.muted).child(s);
-    const row = (x, i) => {
-      const c = palette[x.theme] ?? {};
-      const on = i === this.sel, now = this.matches(x);
-      const swatch = col => div().w(12).h(12).rounded(3).bg(col ?? t.border).border_1().border_color(t.border);
-      return h_flex().id(`p-${i}`).gap(10).items_center().px(10).py(8).rounded(8).cursor_pointer()
-        .border_1().border_color(on ? t.accent : "#00000000").bg(on ? t.selected : "#00000000")
-        .hover(s => s.bg(t.hover))
-        .on_click(() => this.apply(i))
-        .child(h_flex().gap(3).flex_none()
-          .child(swatch(c.background)).child(swatch(c.accent)).child(swatch(c.ansi2)).child(swatch(c.ansi4)).child(swatch(c.ansi5)))
-        .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(h_flex().gap(6).items_center()
-            .child(div().text_size(13.5).font_semibold().truncate().child(x.name ?? x.slug))
-            .when(now, el => el.child(div().text_size(10.5).text_color(t.accent).child("showing now"))))
-          .child(div().text_size(11).text_color(t.muted).truncate()
-            .child(`${x.theme} · ${x.font ?? "default font"} · ${x.ui_font ?? "default UI font"}`)));
-    };
-    return v_flex().id("look-presets").track_focus(this.handle).size_full().bg(t.popover).text_color(t.foreground)
-      .on_key_down((e, cx) => {
-        const k = e.key;
-        if (k === "escape") closeOverlay(props().overlay);
-        else if (k === "down" || k === "j") { this.sel = Math.min(this.items.length - 1, this.sel + 1); cx.notify(); }
-        else if (k === "up" || k === "k") { this.sel = Math.max(0, this.sel - 1); cx.notify(); }
-        else if (k === "enter") this.apply(this.sel);
-        else return;
-        cx.stop_propagation();
-      })
-      .child(div().px(14).py(10).border_b(1).border_color(t.border).text_size(13).font_semibold().child("Look presets"))
-      .child(v_flex().id("list").flex_1().min_h(0).p(8).gap(4).overflow_y_scrollbar()
-        .when(!!this.error, el => el.child(div().p(8).text_size(12).text_color(t.muted).child(this.error)))
-        .children(this.items.map(row)))
-      .child(h_flex().items_center().gap(5).px(14).py(7).border_t(1).border_color(t.border).text_size(10.5).text_color(t.dim)
-        .child(key("↵")).child("switch").child(key("↑↓")).child("move").child(key("esc")).child("close")
-        .child(div().flex_1())
-        .child("save the current look: look.py save <name>"));
+    const x = this.items[this.sel];
+    const c = palette[x?.theme] ?? {};
+    const swatch = col => div().w(14).h(14).rounded(3).bg(col ?? t.border).border_1().border_color(t.border);
+    let sentence = line(t, true, settings().font).child(tag(t, "look"));
+    if (x) {
+      sentence = sentence
+        .child(slot(t, { name: "look", color: t.ansi2, list: this.items, at: this.sel, label: i => i.name ?? i.slug, open: true, focus: true,
+          shrink: true, onFocus: () => {}, onPick: (item, cx) => { this.sel = this.items.indexOf(item); cx.notify(); } }))
+        // The look the slot is on: its colors, and what it sets.
+        .child(v_flex().flex_none().w(300).gap(5)
+          .child(h_flex().gap(3).items_center()
+            .child(swatch(c.background)).child(swatch(c.accent)).child(swatch(c.ansi2)).child(swatch(c.ansi4)).child(swatch(c.ansi5))
+            .when(this.matches(x), el => el.child(div().pl(6).text_size(11).text_color(t.ansi3).child("showing now"))))
+          .child(div().truncate().text_size(11).text_color(t.muted).child(x.theme))
+          .child(div().truncate().text_size(11).text_color(t.dim).child(`${x.font ?? "default font"} · ${x.ui_font ?? "default UI font"}`)));
+    } else {
+      sentence = sentence.child(div().flex_1().min_w(0).text_size(13).text_color(t.muted).child(this.error || "Loading…"));
+    }
+    return screen("look-presets", this.handle, up, { onKey: (e, cx) => this.onKey(e, cx), onOutside: cx => this.dismiss(cx) })
+      .child(frame(t, up, 700).child(sentence)
+        .child(section(t, "keys").child(h_flex().items_center().justify_between()
+          .child(div().text_size(10.5).text_color(t.dim).child("Save the current look with look.py save <name>"))
+          .child(hints(t, ["↑↓", "spin"], ["1-9", "pick"], ["↵", "switch"], ["esc", "close"])))));
   }
 }

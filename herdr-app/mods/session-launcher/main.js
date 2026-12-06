@@ -529,11 +529,13 @@ export default class SessionLauncher extends View {
     cx.notify();
   }
 
-  destination() {
-    if (this.route) return `Destination · ${this.route.project_name}`;
-    if (this.override && (this.routing || this.busy)) return `Destination · ${baseName(this.override)} · planning the tab…`;
+  // The line under the request: why the router chose this repo, or what it is doing. The repo
+  // itself is in the sentence.
+  note() {
+    if (this.route?.reason) return this.route.reason;
+    if (this.override && (this.routing || this.busy)) return "Planning the tab…";
     if (this.routing || (this.busy && this.text.trim())) return "Routing…";
-    return `Destination · ${this.defaultName ?? "the default folder"} by default`;
+    return this.text.trim() ? "" : `Goes to ${this.defaultName ?? "the default folder"} unless the request names a project.`;
   }
 
   onKey(e, cx) {
@@ -604,7 +606,7 @@ export default class SessionLauncher extends View {
       .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
-          .child(this.route?.reason ? `${this.destination()} · ${this.route.reason}` : this.destination()))
+          .child(this.note()))
         .child(link(t, "change-folder", "Change folder", cx => this.changeFolder(cx)))
         .when(Boolean(this.override), el => el.child(link(t, "auto", "Auto", cx => { if (!this.busy) { this.override = null; this.scheduleRoute(cx); } })))
         .child(this.busy ? div().flex_none().text_size(11).text_color(t.working).child("Starting…")

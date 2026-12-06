@@ -31,8 +31,8 @@ export const tag = (t, text) => div().flex_none().px(7).py(1).rounded(4).border_
 export const word = (t, text) => div().flex_none().text_size(18).text_color(alpha(t.dim, 0.6)).child(text);
 // A small bordered text button.
 export const link = (t, id, label, onClick) => div().id(id).flex_none().cursor_pointer().px(8).py(2).rounded(5).border_1()
-  .border_color(t.border).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
-  .child(label).on_click((_e, cx) => onClick(cx));
+  .border_color(t.border).text_color(t.foreground).hover(s => s.bg(t.hover))
+  .child(div().text_size(11).child(label)).on_click((_e, cx) => onClick(cx));
 
 // One slot of the sentence. At rest it is the choice in its color. While any slot spins (open),
 // every slot is five rows tall so the choices stay on one line, and the focused one shows its
