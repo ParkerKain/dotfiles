@@ -1,0 +1,16 @@
+{
+  "checks": [
+    {"name": "jobs-panel", "mod": "jobs", "about": "Jobs opens without taking the keyboard, takes it on pane.go, gives it back",
+     "steps": [
+      {"do": "my-tabs.panel-jobs"}, {"keyboard": "terminal", "for": 1.0}, {"shot": "open"},
+      {"do": "pane.go", "args": {"direction": "right"}}, {"keyboard": "jobs", "for": 1.0},
+      {"do": "pane.go", "args": {"direction": "left"}}, {"keyboard": "terminal"},
+      {"do": "my-tabs.panel-jobs"}, {"keyboard": "terminal", "for": 1.0}
+     ]},
+    {"name": "revive", "mod": "revive", "about": "Revive opens on its search box and closes back to the terminal",
+     "steps": [
+      {"do": "mod.open", "args": {"name": "revive"}}, {"overlay": "revive"}, {"keyboard": "revive", "for": 1.0}, {"shot": "open"},
+      {"do": "mod.open", "args": {"name": "revive"}}, {"overlay": null}, {"keyboard": "terminal", "for": 1.0}
+     ]}
+  ]
+}

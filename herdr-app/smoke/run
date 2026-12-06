@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""Live smoke run for Herdr mods: open every panel in a test window and check focus, keys and errors.
+
+  herdr-app/smoke/run                 every panel and scenario
+  herdr-app/smoke/run --only jobs,revive
+  herdr-app/smoke/run --list          what would run
+  herdr-app/smoke/run --keep          leave the test window up afterwards (prints how to drive it)
+  herdr-app/smoke/run --kit PATH      the parker-agent-kit checkout whose mods to test (default: the
+                                      one this machine's manifest names, when it exists)
+  herdr-app/smoke/run --out DIR       where shots and report.json go (default: a temp folder)
+
+It starts a second Herdr window with its own home, its own herdr-core and a made-up $HOME, so it
+never touches the window you work in, your terminals, your tasks or your calendar. Mods are copied
+into that home with a small wrapper (instrument.py) that reports which one has the keyboard; the
+mods in the repos are not changed. Panels read the kit's fake Showcase data.
+
+Checks come from panels.json here and herdr-mods/smoke.json in the kit. See README.md.
+
+Exit 0: all passed. 1: a check failed. 3: skipped, because Herdr can't run here (not a Mac with
+the app installed, or no screen). agent-wt merge treats 3 as a skip.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+APP_DIR = HERE.parent                      # herdr-app/
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(APP_DIR))
+import instrument  # noqa: E402
+import machine  # noqa: E402
+
+APP = Path("/Applications/Herdr.app")
+STATE = Path.home() / ".local/state/herdr-smoke"   # short on purpose: the core's socket path is capped near 100 bytes
+SESSION = "smoke"
+DEMO_TOOLS = ("ops-tasks", "day-view", "artifacts", "factory", "lock-in", "claude-usage", "session-context")
+SKIP = 3
+
+
+class Skip(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+def real_path_env():
+    """A PATH for the test window's programs: this shell's, minus anything under the real home's bin folders
+    that the fake home replaces."""
+    keep = [p for p in os.environ.get("PATH", "").split(":") if p and not p.startswith(str(Path.home() / ".local/bin"))
+            and not p.startswith(str(Path.home() / "go/bin"))]
+    for must in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+        if must not in keep:
+            keep.append(must)
+    return ":".join(keep)
+
+
+class Window:
+    """One test window: its folders, how to start it, drive it and read what it reports."""
+
+    def __init__(self, kit, out, watch=None, machine_name="mac"):
+        self.kit = kit
+        self.watch = watch or {}
+        self.out = out
+        self.machine = machine_name
+        self.root = STATE / f"r{os.getpid() % 100000}"
+        self.app = self.root / "app"
+        self.home = self.root / "home"
+        self.work = self.home / "work"          # the folder the first terminal starts in
+        self.pid = None
+        sock = self.root / "s/herdr-core" / SESSION / f"{SESSION}.sock"
+        if len(str(sock).encode()) > 100:
+            raise Skip(f"the test core's socket path is too long ({sock}); move {STATE} somewhere shorter")
+
+    # --- building the home -------------------------------------------------
+
+    def env(self):
+        return {
+            "HOME": str(self.home), "HERDR_APP_HOME": str(self.app), "HC_SESSION": SESSION,
+            "XDG_STATE_HOME": str(self.root / "s"), "XDG_CONFIG_HOME": str(self.root / "c"),
+            "XDG_DATA_HOME": str(self.root / "d"), "XDG_CACHE_HOME": str(self.root / "k"),
+            "HERDR_TELEMETRY": "0", "PATH": f"{self.home}/.local/bin:{real_path_env()}",
+            "HERDR_SMOKE": "1", "SHELL": "/bin/zsh",
+            # Never inherit the calling agent's Herdr identity.
+            "HC_TERMINAL_ID": "", "HC_TERMINAL_SOCKET": "", "HC_SCOPE": "",
+        }
+
+    def build(self):
+        if self.root.exists():
+            shutil.rmtree(self.root)
+        for folder in (self.app, self.home / ".local/bin", self.home / ".local/share/herdr-demo/bin",
+                       self.home / "go/bin", self.home / ".config", self.work, self.root / "s", self.root / "c",
+                       self.root / "d", self.root / "k", self.root / "bin"):
+            folder.mkdir(parents=True, exist_ok=True)
+        # A quiet shell: no profile, a fixed prompt.
+        (self.home / ".zshenv").write_text(f"export PATH='{self.env()['PATH']}'\nPS1='smoke %1~ %# '\n")
+        (self.home / ".zshrc").write_text("")
+        (self.home / ".config/herdr-app").symlink_to(self.app)
+        (self.home / "dotfiles").symlink_to(APP_DIR.parent)
+        subprocess.run(["git", "init", "-q", str(self.work)], check=False)
+        (self.work / "README.md").write_text("# smoke\n\nA folder for the smoke run's first terminal.\n")
+        (self.work / "notes.txt").write_text("one\ntwo\n")
+
+        # Layouts, keys, settings and themes exactly as link.py links them for this machine.
+        link = subprocess.run([sys.executable, str(APP_DIR / "link.py"), "--machine", self.machine,
+                               "--herdr-home", str(self.app), "--bin-dir", str(self.root / "bin")],
+                              capture_output=True, text=True, env={**os.environ, "HOME": str(self.home), "LINK_ANY_PLATFORM": "1"})
+        if link.returncode:
+            raise Failed(f"link.py failed in the test home:\n{link.stdout[-1500:]}{link.stderr[-1500:]}")
+        (self.home / ".local/bin/job").symlink_to(APP_DIR / "jobs/job")
+        # The window starts its core from ~/.local/bin, so the made-up home needs the installed one.
+        for name in ("herdr-core", "hc"):
+            real = Path.home() / ".local/bin" / name
+            if not real.exists():
+                raise Skip(f"{real} is missing, so the test window would have no core")
+            (self.home / ".local/bin" / name).symlink_to(real.resolve())
+
+        # Mods: wrapped copies instead of link.py's links.
+        manifest = machine.manifest(self.machine)["herdr"]
+        self.mods = {}
+        for name in manifest.get("mods", []):
+            self.mods[name] = APP_DIR / "mods" / name
+        if self.kit:
+            for name in manifest.get("external_mods", []):
+                if (self.kit / "herdr-mods" / name).is_dir():
+                    self.mods[name] = self.kit / "herdr-mods" / name
+            cache = self.kit / "herdr-mods/report-review-cache"
+            if cache.is_dir():
+                self.mods["report-review-cache"] = cache
+            demo = self.kit / "tools/demo-data/demo_data.py"
+            if demo.is_file():
+                for tool in DEMO_TOOLS:
+                    for folder in (".local/bin", ".local/share/herdr-demo/bin"):
+                        (self.home / folder / tool).symlink_to(demo)
+                (self.home / "go/bin/ops-tasks").symlink_to(demo)
+        for name, src in self.mods.items():
+            instrument.instrument(src, self.app / "mods" / name)
+
+        # Layout blocks for mods this run doesn't have (no kit checkout) would error: drop them like link.py does.
+        missing = set(manifest.get("external_mods", [])) - set(self.mods)
+        if missing:
+            import link as linker
+            for layout in (self.app / "layouts").glob("*.json"):
+                tree = json.loads(layout.read_text())
+                target = layout.resolve()
+                layout.unlink()
+                layout.write_text(json.dumps(linker.drop_panels(tree, missing), indent=2))
+                del target
+
+        # Wrapped mods report the values named here (wrapper.js). Only a mod can set shared state once the
+        # window is up, so every check's watch list goes in before it starts.
+        (self.app / "shared.json").write_text(json.dumps({"frame.welcomed": "finished", "smoke.watch": self.watch}))
+        (self.app / "window.json").write_text(json.dumps({"state": "windowed", "bounds": [40.0, 40.0, 1500.0, 950.0]}))
+
+    # --- starting and stopping ---------------------------------------------
+
+    def start(self):
+        if sys.platform != "darwin" or not APP.exists():
+            raise Skip("Herdr.app isn't installed here")
+        args = ["open", "-g", "-n", "-a", str(APP)]
+        for key, value in self.env().items():
+            args += ["--env", f"{key}={value}"]
+        before = set(pids())
+        r = subprocess.run(args, capture_output=True, text=True)
+        if r.returncode:
+            raise Skip(f"couldn't open Herdr ({r.stderr.strip() or r.stdout.strip()}); is there a screen session?")
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            new = set(pids()) - before
+            if new:
+                self.pid = sorted(new)[0]
+            if self.status(quiet=True) is not None:
+                return
+            time.sleep(0.3)
+        raise Failed("the test window didn't answer within 30 seconds")
+
+    def stop(self):
+        try:
+            self.do("app.quit", check=False)
+        except Exception:
+            pass
+        time.sleep(0.5)
+        subprocess.run(["hc", "server", "stop"], capture_output=True, text=True, env={**os.environ, **self.env()})
+        if self.pid and self.pid in pids():
+            subprocess.run(["kill", str(self.pid)], capture_output=True)
+
+    def to_front(self):
+        """Make the test window the active one. Returns the pid of the app that was in front."""
+        previous = osascript('tell application "System Events" to get unix id of (first process whose frontmost is true)')
+        frontmost(self.pid)
+        time.sleep(0.6)
+        return int(previous) if previous.isdigit() else None
+
+    def clean(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    # --- driving it ----------------------------------------------------------
+
+    def cli(self, *args, timeout=20):
+        return subprocess.run(["herdr-app", *args], capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "HERDR_APP_HOME": str(self.app)})
+
+    def do(self, command, args=None, check=True):
+        r = self.cli("do", command, json.dumps(args or {}))
+        if check and r.returncode:
+            raise Failed(f"`{command}` failed: {(r.stderr or r.stdout).strip()[:400]}")
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return None
+
+    def status(self, quiet=False):
+        r = self.cli("status")
+        try:
+            data = json.loads(r.stdout)
+        except ValueError:
+            data = None
+        if not data or "error" in data:
+            if quiet:
+                return None
+            raise Failed(f"the test window stopped answering: {(r.stdout or r.stderr).strip()[:300]}")
+        return data
+
+    def ls(self):
+        try:
+            return json.loads(self.cli("ls").stdout)
+        except ValueError:
+            return None
+
+    def shot(self, name):
+        path = self.out / f"{name}.png"
+        r = self.cli("shot", str(path))
+        return path if r.returncode == 0 and path.exists() else None
+
+    def shared(self):
+        for _ in range(5):
+            try:
+                return json.loads((self.app / "shared.json").read_text())
+            except (ValueError, OSError):
+                time.sleep(0.05)
+        return {}
+
+    def hc(self, *args):
+        r = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True, env={**os.environ, **self.env()})
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return None
+
+    # --- reading the probes --------------------------------------------------
+
+    def keyboard(self):
+        """Who has the keyboard, as (owners, asked).
+
+        owners: a sorted list like ["jobs:handle"] or ["revive:input"]; empty means a terminal (or nothing
+        one of our mods owns). asked: mods whose text field was the last thing they asked to focus. Field
+        focus events only fire in the active window, so a background run can't see a field's focus directly;
+        there `asked` stands in for it. A copy whose script ended can leave a stale claim, so a claim counts
+        only while its heartbeat is fresh.
+        """
+        now = time.time() * 1000
+        owners, asked = [], []
+        for key, value in self.shared().items():
+            if not key.startswith("smoke.kb.") or not isinstance(value, dict):
+                continue
+            if now - float(value.get("beat") or 0) > 1500:
+                continue
+            mod = key[len("smoke.kb."):].split("@")[0]
+            if value.get("fields"):
+                owners += [f"{mod}:{name}" for name in value["fields"]]
+            elif value.get("handle"):
+                owners.append(f"{mod}:handle")
+            elif value.get("asked"):
+                asked.append(f"{mod}:{value['asked']}")
+        return sorted(set(owners)), sorted(set(asked))
+
+    def probe_errors(self):
+        return {k[len("smoke.err."):]: v for k, v in self.shared().items() if k.startswith("smoke.err.")}
+
+
+def osascript(script):
+    return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+
+
+def frontmost(pid):
+    osascript(f'tell application "System Events" to set frontmost of (first process whose unix id is {int(pid)}) to true')
+
+
+def pids():
+    r = subprocess.run(["pgrep", "-f", str(APP / "Contents/MacOS/Herdr")], capture_output=True, text=True)
+    return [int(p) for p in r.stdout.split()]
+
+
+def matches(keyboard, want, front=False):
+    """Does who-has-the-keyboard satisfy an expectation?
+
+    "terminal": no mod has it.  "jobs": jobs has it, by handle or field.  "revive:input": that field.
+    A list means any one of them. In a background run a text field counts when its mod last asked for it
+    and no handle has the keyboard.
+    """
+    if isinstance(want, list):
+        return any(matches(keyboard, w, front) for w in want)
+    owners, asked = keyboard
+    if want == "terminal":
+        return not owners
+    if not owners and not front:
+        owners = asked
+    if ":" in want:
+        return owners == [want]
+    return bool(owners) and all(o.split(":")[0] == want for o in owners)
+
+
+def describe(keyboard):
+    owners, asked = keyboard or ([], [])
+    return ", ".join(owners) or (f"a terminal (last asked: {', '.join(asked)})" if asked else "a terminal")
+
+
+class Runner:
+    def __init__(self, window, verbose=False, front=False):
+        self.front = front
+        self.w = window
+        self.verbose = verbose
+        self.results = []
+
+    def log(self, text):
+        if self.verbose:
+            print(f"      {text}", flush=True)
+
+    def wait_keyboard(self, want, within):
+        deadline = time.time() + within
+        have = None
+        while time.time() < deadline:
+            have = self.w.keyboard()
+            if matches(have, want, self.front):
+                return have
+            time.sleep(0.1)
+        raise Failed(f"keyboard: wanted {want}, but {describe(have)} has it after {within}s")
+
+    def hold_keyboard(self, want, seconds):
+        """The owner must match now and keep matching: catches a mod that takes the keyboard back on redraw."""
+        self.wait_keyboard(want, 4)
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            have = self.w.keyboard()
+            if not matches(have, want, self.front):
+                time.sleep(0.3)             # one stale read of shared.json is not a failure
+                have = self.w.keyboard()
+                if not matches(have, want, self.front):
+                    raise Failed(f"keyboard: {want} lost it to {describe(have)} within {seconds}s")
+            time.sleep(0.15)
+
+    def check_health(self, allow_overlays=()):
+        status = self.w.status()
+        if status.get("errors"):
+            raise Failed(f"herdr-app status reports errors: {json.dumps(status['errors'])[:600]}")
+        errors = self.w.probe_errors()
+        if errors:
+            raise Failed(f"a mod raised: {json.dumps(errors)[:600]}")
+        return status
+
+    def step(self, step, ctx):
+        if "do" in step:
+            self.log(f"do {step['do']} {step.get('args', '')}")
+            args = json.loads(json.dumps(step.get("args") or {}).replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home)))
+            ctx["last"] = self.w.do(step["do"], args)
+            time.sleep(step.get("settle", 0.25))
+        elif "keyboard" in step:
+            if "for" in step:
+                self.hold_keyboard(step["keyboard"], step["for"])
+            else:
+                self.wait_keyboard(step["keyboard"], step.get("within", 4))
+        elif "overlay" in step:
+            want, deadline = step["overlay"], time.time() + step.get("within", 4)
+            while True:
+                overlays = self.w.status().get("overlays", [])
+                ok = (not overlays) if want is None else (want in overlays)
+                if ok:
+                    break
+                if time.time() > deadline:
+                    raise Failed(f"overlays: wanted {want or 'none'}, have {overlays}")
+                time.sleep(0.15)
+        elif "state" in step:
+            mod, want, deadline = step["state"], step["is"], time.time() + step.get("within", 6)
+            while True:
+                have = {}
+                for key, value in self.w.shared().items():
+                    if key.startswith(f"smoke.state.{mod}") and isinstance(value, dict):
+                        have.update(value)
+                bad = {k: have.get(k) for k, v in want.items() if not compare(have.get(k), v)}
+                if not bad:
+                    break
+                if time.time() > deadline:
+                    raise Failed(f"{mod} state: wanted {want}, have {bad}")
+                time.sleep(0.15)
+        elif "remember" in step:
+            ctx[step["remember"]] = self.snapshot()
+        elif "cwd" in step:
+            self.check_cwd(step, ctx)
+        elif "shot" in step:
+            ctx.setdefault("shots", []).append(str(self.w.shot(f"{ctx['name']}-{step['shot']}") or ""))
+        elif "wait" in step:
+            time.sleep(step["wait"])
+        elif "write" in step:
+            path = Path(step["write"].replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home)))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(step["text"])
+        elif "focus_unchanged" in step:
+            before, now = ctx[step["focus_unchanged"]], self.snapshot()
+            for key in ("space", "tab", "focused_pane"):
+                if before[key] != now[key]:
+                    raise Failed(f"focus moved: {key} was {before[key]} and is now {now[key]}")
+        else:
+            raise Failed(f"unknown step {step}")
+
+    def snapshot(self):
+        status = self.w.status()
+        return {"space": status.get("space"), "tab": status.get("tab"), "focused_pane": status.get("focused_pane"),
+                "terminals": sorted(t["id"] for t in (self.w.hc("ls") or {}).get("terminals", []) if isinstance(t, dict) and "id" in t)}
+
+    def check_cwd(self, step, ctx):
+        """The terminal made since `since` must have started in the wanted folder."""
+        want = os.path.realpath(step["cwd"].replace("{work}", str(self.w.work)).replace("{home}", str(self.w.home)))
+        deadline = time.time() + step.get("within", 6)
+        while True:
+            listing = (self.w.hc("ls") or {}).get("terminals", [])
+            new = [t for t in listing if isinstance(t, dict) and t.get("id") not in ctx[step["since"]]["terminals"]]
+            if new:
+                got = os.path.realpath(new[-1].get("cwd") or new[-1].get("folder") or "")
+                if got == want:
+                    return
+                if time.time() > deadline:
+                    raise Failed(f"new terminal started in {got}, wanted {want}")
+            elif time.time() > deadline:
+                raise Failed("no new terminal appeared")
+            time.sleep(0.2)
+
+    def run_check(self, check):
+        name = check["name"]
+        ctx = {"name": name}
+        started = time.time()
+        result = {"name": name, "mod": check.get("mod"), "from": check.get("_from"), "about": check.get("about", ""), "ok": True}
+        try:
+            self.reset()
+            for step in check["steps"]:
+                self.step(step, ctx)
+                self.check_health()
+        except Failed as e:
+            result.update(ok=False, error=str(e))
+            ctx.setdefault("shots", []).append(str(self.w.shot(f"{name}-FAILED") or ""))
+        except subprocess.TimeoutExpired:
+            result.update(ok=False, error="the test window stopped answering (timeout)")
+        result["shots"] = [s for s in ctx.get("shots", []) if s]
+        result["seconds"] = round(time.time() - started, 1)
+        self.results.append(result)
+        mark = "PASS" if result["ok"] else "FAIL"
+        print(f"{mark} {name} ({result['seconds']}s)" + ("" if result["ok"] else f"\n     {result['error']}"), flush=True)
+        return result["ok"]
+
+    def reset(self):
+        """Back to one space, one tab, one terminal with the keyboard, no overlays, side panel closed."""
+        status = self.w.status()
+        for overlay in status.get("overlays", []):
+            self.w.do("overlay.close", {"id": overlay}, check=False)
+            self.w.do("overlay.close", {"id": f"mod-{overlay}"}, check=False)
+        self.w.do("layout.hide", {"id": "panel"}, check=False)
+        listing = self.w.ls() or {}
+        spaces = listing.get("spaces", []) if isinstance(listing, dict) else []
+        home_tab = self.home_tab
+        for space in spaces:
+            for tab in space.get("tabs", []):
+                if tab.get("id") != home_tab:
+                    self.w.do("tab.close", {"id": tab["id"], "confirmed": True}, check=False)
+        self.w.do("tab.select", {"id": home_tab}, check=False)
+        self.w.do("pane.focus", {"terminal": self.home_terminal}, check=False)
+        time.sleep(0.3)
+
+    def open_home(self):
+        self.w.do("layout.switch", {"name": "Parker"})
+        made = self.w.do("space.new", {"name": "smoke", "folder": str(self.w.work)})
+        self.home_tab, self.home_terminal = made["tab"], made["terminal"]
+        time.sleep(1.5)
+
+
+def compare(have, want):
+    if isinstance(want, dict):
+        if "min" in want:
+            return isinstance(have, (int, float)) and have >= want["min"]
+        if "not" in want:
+            return have != want["not"]
+    return have == want
+
+
+def load_checks(kit):
+    checks = []
+    sources = [HERE / "panels.json"]
+    if kit and (kit / "herdr-mods/smoke.json").is_file():
+        sources.append(kit / "herdr-mods/smoke.json")
+    for source in sources:
+        for check in json.loads(source.read_text())["checks"]:
+            check["_from"] = str(source)
+            checks.append(check)
+    return checks
+
+
+def default_kit():
+    try:
+        repos = machine.manifest("mac").get("doctor", {}).get("repos", {})
+        kit = Path(os.path.expanduser(repos.get("kit", "")))
+        return kit if (kit / "herdr-mods").is_dir() else None
+    except Exception:
+        return None
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--only", help="comma-separated check or mod names")
+    p.add_argument("--list", action="store_true")
+    p.add_argument("--keep", action="store_true", help="leave the test window running")
+    p.add_argument("--kit", type=Path)
+    p.add_argument("--no-kit", action="store_true", help="dotfiles mods only")
+    p.add_argument("--out", type=Path)
+    p.add_argument("--front", action="store_true",
+                   help="bring the test window to the front so text fields report their focus exactly; "
+                        "it takes your keyboard until the run ends, so keep your hands off")
+    p.add_argument("-v", "--verbose", action="store_true")
+    args = p.parse_args()
+
+    kit = None if args.no_kit else (args.kit.expanduser().resolve() if args.kit else default_kit())
+    checks = load_checks(kit)
+    if args.only:
+        wanted = set(args.only.split(","))
+        checks = [c for c in checks if c["name"] in wanted or c.get("mod") in wanted]
+    if args.list:
+        for c in checks:
+            print(f"{c['name']:34} {c.get('mod') or '-':18} {c.get('about', '')}")
+        return 0
+    if not checks:
+        print("smoke: no checks match")
+        return 1
+
+    out = args.out or Path(tempfile.mkdtemp(prefix="herdr-smoke."))
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        watch = {}
+        for check in load_checks(kit):
+            for mod, paths in (check.get("watch") or {}).items():
+                watch[mod] = sorted(set(watch.get(mod, [])) | set(paths))
+        window = Window(kit, out, watch)
+        window.build()
+        window.start()
+    except Skip as e:
+        print(f"SKIP smoke: {e}")
+        return SKIP
+    except Failed as e:
+        print(f"FAIL smoke setup: {e}")
+        window.stop()
+        return 1
+    runner = Runner(window, args.verbose, args.front)
+    previous = window.to_front() if args.front else None
+    failed = 0
+    try:
+        runner.open_home()
+        runner.check_health()
+        for check in checks:
+            failed += not runner.run_check(check)
+    except Failed as e:
+        print(f"FAIL smoke: {e}")
+        failed += 1
+    finally:
+        (out / "report.json").write_text(json.dumps({"kit": str(kit) if kit else None, "dotfiles": str(APP_DIR.parent),
+                                                      "results": runner.results}, indent=2))
+        if previous:
+            frontmost(previous)
+        if args.keep:
+            print(f"Test window left running. Drive it with: HERDR_APP_HOME={window.app} herdr-app status\n"
+                  f"Stop it with: HERDR_APP_HOME={window.app} herdr-app do app.quit")
+        else:
+            window.stop()
+            window.clean()
+    passed = len(runner.results) - sum(not r["ok"] for r in runner.results)
+    print(f"{passed} passed, {failed} failed. Shots and report.json: {out}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
