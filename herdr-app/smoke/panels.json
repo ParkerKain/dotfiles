@@ -3,14 +3,15 @@
   "checks": [
     {"name": "files-panel", "mod": "my-files", "template": "side-panel", "panel": "files", "about": "Files: keyboard stays in the terminal on open, moves on Ctrl+Right, survives a refresh, returns on close"},
     {"name": "changes-panel", "mod": "my-changes", "template": "side-panel", "panel": "changes", "about": "Changes: same keyboard path as Files"},
-    {"name": "jobs-panel", "mod": "jobs", "template": "side-panel", "panel": "jobs", "about": "Jobs: same keyboard path as Files"},
+    {"name": "jobs-panel", "mod": "jobs", "template": "side-panel", "panel": "jobs", "reads": "job", "about": "Jobs: same keyboard path as Files, and Cmd+R runs job status again"},
 
     {"name": "shortcuts", "mod": "keybind-help", "template": "overlay", "about": "My shortcuts (Cmd+H) keeps the keyboard while a pane opens and closes"},
-    {"name": "revive", "mod": "revive", "template": "overlay", "about": "Revive (Cmd+Shift+R) opens on its filter box"},
-    {"name": "new-session", "mod": "session-launcher", "template": "overlay", "about": "New session (Cmd+Shift+N) opens on the request box and keeps the keyboard while panes change"},
-    {"name": "run-command", "mod": "run-once", "template": "overlay", "about": "Run command (Cmd+Shift+E) opens on its command line"},
+    {"name": "revive", "mod": "revive", "template": "overlay", "keyboard": "revive:input", "about": "Revive (Cmd+Shift+R) opens on its filter box"},
+    {"name": "new-session", "mod": "session-launcher", "template": "overlay", "keyboard": "session-launcher:input", "about": "New session (Cmd+Shift+N) opens on the request box and keeps the keyboard while panes change"},
+    {"name": "run-command", "mod": "run-once", "template": "overlay", "keyboard": "run-once:input", "about": "Run command (Cmd+Shift+E) opens on its command line"},
     {"name": "look-presets", "mod": "look-presets", "template": "overlay", "about": "Look presets strip holds the keyboard on its slot"},
-    {"name": "look-tryout", "mod": "look-tryout", "template": "overlay", "churn": false, "close": [{"do": "look-tryout.restore", "settle": 0.8}], "about": "Look tryout applies nothing on open and gives the keyboard back"},
+    {"name": "look-tryout", "mod": "look-tryout", "template": "overlay", "before": [{"remember": "look"}], "while_open": [{"look_unchanged": "look"}],
+     "close": [{"do": "look-tryout.restore", "settle": 0.8}], "about": "Look tryout applies nothing on open, keeps the keyboard while panes change and gives it back"},
     {"name": "try-wallpapers", "mod": "wallpaper-tryout", "about": "Try wallpapers opens Look tryout with the keyboard",
      "steps": [
       {"do": "mod.open", "args": {"name": "wallpaper-tryout"}, "settle": 0.8}, {"overlay": "look-tryout"},
@@ -21,7 +22,7 @@
     {"name": "music", "mod": "music", "template": "overlay", "about": "Music (Cmd+Shift+O) opens on the player"},
     {"name": "omarchy-session", "mod": "remote-session", "template": "overlay", "churn": false, "about": "New Omarchy session opens with the keyboard while ssh is unreachable"},
 
-    {"name": "demo-chooser", "mod": "demo-mode", "about": "Demo mode (Cmd+Shift+M) opens one chooser with the keyboard, and Esc-style close returns it",
+    {"name": "demo-chooser", "mod": "demo-mode", "about": "Demo mode (Cmd+Shift+M) opens its chooser with the keyboard, and closing the chooser gives it back",
      "steps": [
       {"do": "mod.open", "args": {"name": "demo-mode"}, "settle": 0.8}, {"overlay": "demo-mode"}, {"keyboard": "demo-mode", "for": 1.2}, {"shot": "open"},
       {"do": "overlay.close"}, {"overlay": null}, {"keyboard": "terminal", "for": 1.2}
@@ -40,21 +41,27 @@
       {"do": "space-sessions.hints", "settle": 0.5}, {"keyboard": "space-sessions", "for": 1.0}, {"shot": "hints"},
       {"do": "space-sessions.hints", "settle": 0.5}, {"keyboard": "terminal", "for": 1.0}
      ]},
+    {"name": "sidebar-hints-then-right", "mod": "space-sessions", "about": "After Cmd+G gives the Spaces sidebar the keyboard, Ctrl+Right moves it back to the terminal",
+     "steps": [
+      {"do": "space-sessions.hints", "settle": 0.5}, {"keyboard": "space-sessions"},
+      {"do": "pane.go", "args": {"direction": "right"}}, {"keyboard": "terminal", "for": 1.0}, {"pane": "{home_pane}"}
+     ]},
     {"name": "sidebar-arrows", "mod": "space-sessions", "about": "Ctrl+Left moves onto the Spaces sidebar and focusing the terminal moves back",
      "steps": [
       {"do": "pane.go", "args": {"direction": "left"}}, {"keyboard": "space-sessions", "for": 1.0},
       {"do": "pane.focus", "args": {"terminal": "{home_terminal}"}}, {"keyboard": "terminal", "for": 1.0}
      ]},
-    {"name": "tab-hints", "mod": "my-tabs", "about": "Cmd+J opens the side panel for row picking without an error",
+    {"name": "tab-hints", "mod": "my-tabs", "about": "Cmd+J on a closed side panel opens it and gives it the keyboard for row picking, and closing it gives the keyboard back",
      "steps": [
-      {"do": "my-tabs.panel-jobs", "settle": 0.5}, {"do": "my-tabs.hints", "settle": 0.5}, {"shot": "hints"},
-      {"do": "my-tabs.panel-jobs", "settle": 0.5}, {"keyboard": "terminal", "for": 1.0}
+      {"do": "my-tabs.panel-jobs", "settle": 0.5}, {"do": "my-tabs.panel-jobs", "settle": 0.5}, {"keyboard": "terminal"},
+      {"do": "my-tabs.hints", "settle": 0.5}, {"keyboard": "jobs", "for": 1.0}, {"shot": "hints"},
+      {"do": "my-tabs.panel-jobs", "settle": 0.5}, {"keyboard": "terminal", "for": 1.0}, {"pane": "{home_pane}"}
      ]},
 
-    {"name": "new-tab-folder", "mod": "my-tabs", "about": "A new tab starts in the focused terminal's folder",
+    {"name": "new-tab-folder", "mod": "my-tabs", "about": "A new tab starts in the focused terminal's folder, not the space's",
      "steps": [
-      {"remember": "before"}, {"do": "tab.new", "args": {"name": "second"}, "settle": 1.0},
-      {"cwd": "{work}", "since": "before"}, {"keyboard": "terminal", "for": 1.0}
+      {"send": "cd {home}/other"}, {"remember": "before"}, {"do": "tab.new", "args": {"name": "second"}, "settle": 1.0},
+      {"cwd": "{home}/other", "since": "before"}, {"keyboard": "terminal", "for": 1.0}
      ]},
     {"name": "new-tab-explicit-folder", "mod": "my-tabs", "about": "A new tab asked to start in another folder starts there, not in the selected tab's folder",
      "steps": [
@@ -62,10 +69,15 @@
       {"remember": "before"}, {"do": "tab.new", "args": {"name": "elsewhere", "folder": "{home}/other"}, "settle": 1.0},
       {"cwd": "{home}/other", "since": "before"}
      ]},
-    {"name": "split-folder", "mod": "pane-header", "about": "A split starts in the folder of the pane it splits",
+    {"name": "split-folder", "mod": "pane-header", "about": "A split starts in the folder of the pane it splits, not the space's",
      "steps": [
-      {"remember": "before"}, {"do": "pane.split", "args": {"direction": "right"}, "settle": 1.0},
-      {"cwd": "{work}", "since": "before"}
+      {"send": "cd {home}/other"}, {"remember": "before"}, {"do": "pane.split", "args": {"direction": "right"}, "settle": 1.0},
+      {"cwd": "{home}/other", "since": "before"}
+     ]},
+    {"name": "launcher-folder", "mod": "session-launcher", "about": "A session New session routes to a folder starts its agent in that folder (projects.py start with a fixed route)",
+     "steps": [
+      {"remember": "before"}, {"launcher": "{home}/other", "agent": "claude"},
+      {"cwd": "{home}/other", "since": "before"}, {"stub": "claude", "started_in": "{home}/other"}
      ]},
     {"name": "background-tab-keeps-focus", "mod": "space-sessions", "about": "A tab opened with focus false (hooks, jobs) leaves the selected tab and pane alone",
      "steps": [
