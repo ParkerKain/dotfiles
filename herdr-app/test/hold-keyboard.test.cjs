@@ -33,8 +33,8 @@ test('vendored mod helpers match the source named in their header', () => {
   }
 });
 
-function setup({overlay = 'o1', checking = false} = {}) {
-  const world = {panes: ['p1'], focused: 'p1', keyboard: true, takes: 0, now: 0};
+function setup({overlay = 'o1', checking = false, keyboard = true} = {}) {
+  const world = {panes: ['p1'], focused: 'p1', keyboard, takes: 0, now: 0};
   const ctx = {
     checking: () => checking, props: () => (overlay ? {overlay} : {}),
     panes: () => world.panes.map(pane => ({pane})), focused: () => ({pane: world.focused}),
@@ -77,8 +77,32 @@ test('after the grace period, focus moving away is left alone', () => {
   assert.equal(world.takes, 0);
 });
 
+test('the keyboard moving away just after the overlay opens, with no pane change, comes back', () => {
+  const {world, step} = setup();
+  step();
+  world.keyboard = false; // the overlay that opened this one closed, and Herdr focused the pane under it
+  step();
+  assert.equal(world.takes, 1);
+  assert.equal(world.keyboard, true);
+});
+
+test('after the startup grace, the keyboard moving away with no pane change is left alone', () => {
+  const {world, step} = setup();
+  step(2000);
+  world.keyboard = false;
+  step();
+  assert.equal(world.takes, 0);
+});
+
+test('an overlay that opened without the keyboard gets no startup grace', () => {
+  const {world, step} = setup({keyboard: false});
+  step();
+  assert.equal(world.takes, 0);
+});
+
 test('a window clicked away from before the change stays without the keyboard', () => {
   const {world, step} = setup();
+  step(2000);
   world.keyboard = false;
   step();
   world.panes.push('p2'); world.focused = 'p2';
