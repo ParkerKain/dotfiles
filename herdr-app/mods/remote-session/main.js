@@ -6,10 +6,11 @@
 // remote.py does the ssh work. The machine comes from this machine's manifest ([remote]).
 //
 // The dialog is a command line that drops from the top edge of the window: agent, model, effort
-// and folder are slots in one sentence, followed by the first message. Tab moves between slots,
-// and Up and Down spin the focused slot like a drum, with its neighbors ghosted above and below.
+// and folder are slots in one sentence, with the first message in its own section underneath.
+// Tab moves between slots, and Up and Down spin the focused slot like a drum, with its neighbors
+// ghosted above and below. The message is multi-line, so Enter there is a new line and Cmd+Enter starts.
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input } from "gpui-base";
+import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, knownAgents, props, run, settings, theme, window as appWindow } from "herdr";
 import { holdKeyboard, trackFocus } from "./hold-keyboard.js";
 import { alpha } from "./color.js";
@@ -72,15 +73,32 @@ async function helper(action, timeout = 30000) {
   return { error: lastError || "No Python 3.11 found." };
 }
 
-// The strip: 60px tall at rest, and five 26px rows while a slot spins.
-const STRIP_W = 1120;
-const REST_H = 60, OPEN_H = 150, ROW_H = 26;
+// The sentence row: 52px tall at rest, and five 26px rows while a slot spins.
+const STRIP_W = 860;
+const REST_H = 52, OPEN_H = 146, ROW_H = 26;
+// The message grows from 3 rows to 10 as it is written.
+const MESSAGE_ROWS = [3, 10];
 const SLIDE_MS = 180;
 // Slots in sentence order. The message comes last and has the keyboard when the strip opens.
 const SLOTS = ["agent", "model", "effort", "folder", "message"];
 const tilde = folder => String(folder ?? "").replace(/^\/(home|Users)\/[^/]+/, "~");
 const slug = name => String(name ?? "").toLowerCase().replace(/\s+/g, "-");
 // How many neighbors a drum of n options shows above and below the choice without repeating one.
+// What changed between two strings: the inserted text and how many characters were removed.
+function diff(prev, next) {
+  let a = 0;
+  while (a < prev.length && a < next.length && prev[a] === next[a]) a++;
+  let b = 0;
+  const limit = Math.min(prev.length, next.length) - a;
+  while (b < limit && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
+  return { at: a, inserted: next.slice(a, next.length - b), removed: prev.length - a - b };
+}
+// True when an edit looks like the textarea's own Tab indent (a tab or a run of spaces in one go).
+// Tab moves to the next slot here, so that edit is undone.
+const isIndent = (prev, next) => {
+  const d = diff(prev, next);
+  return d.removed === 0 && /^(\t| {2,8})$/.test(d.inserted);
+};
 const ghosts = n => ({ above: Math.min(2, Math.floor((n - 1) / 2)), below: Math.min(2, Math.ceil((n - 1) / 2)) });
 
 export default class RemoteSession extends View {
@@ -99,8 +117,24 @@ export default class RemoteSession extends View {
     // Model and effort per agent, so switching agents keeps each one's choice.
     this.modelLists = { ...MODELS };
     this.choices = { claude: defaultChoice("claude", MODELS.claude), codex: defaultChoice("codex", MODELS.codex) };
-    this.message = InputState.new({ placeholder: "first message, optional" });
+    this.message = TextareaState.new({ placeholder: "First message (optional)", rows: MESSAGE_ROWS[0] });
+    this.message.set_auto_grow(...MESSAGE_ROWS);
     this.message.on("submit", (_e, cx) => this.start(cx));
+    this.lastValue = "";
+    this.lastContent = this.message.content();
+    this.message.on("change", (_e, cx) => {
+      const value = this.message.value();
+      if (value === this.lastValue) return;
+      // Tab inside the textarea indents before the key reaches this view. Undo it and move on a slot.
+      if (this.phase === "ready" && isIndent(this.lastValue, value)) {
+        this.message.set_value(this.lastContent);
+        this.tabAt = Date.now();
+        this.move(1, cx);
+        return;
+      }
+      this.lastValue = value;
+      this.lastContent = this.message.content();
+    });
     // The strip mounts above the window's edge and slides down a frame later.
     this.shown = checking();
     this.closing = false;
@@ -230,7 +264,8 @@ export default class RemoteSession extends View {
   }
 
   start(cx) {
-    if (this.phase !== "ready" || !this.folder || this.closing) return;
+    if (this.phase !== "ready" || !this.folder || this.closing || this.started) return;
+    this.started = true;
     const agent = this.agent;
     // Codex must run without its shared daemon in Herdr, or hc can't nest its children.
     // knownAgents usually includes --no-daemon already, and Codex rejects it twice.
@@ -247,8 +282,14 @@ export default class RemoteSession extends View {
     if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); return; }
     if (this.phase === "error" && e.key === "enter") { this.connect(cx); cx.stop_propagation(); return; }
     if (this.phase !== "ready") return;
-    if (e.key === "enter") { this.start(cx); cx.stop_propagation(); return; }
-    if (e.key === "tab" && plain) { this.move(e.modifiers.shift ? -1 : 1, cx); cx.stop_propagation(); return; }
+    // Enter is a new line in the message, so Cmd+Enter starts from there. On a slot, Enter starts too.
+    if (e.key === "enter" && (e.modifiers.platform || e.modifiers.control || this.slot !== "message")) { this.start(cx); cx.stop_propagation(); return; }
+    // The textarea's own Tab indent is undone in init, which also moves the slot. Skip the key if it did.
+    if (e.key === "tab" && plain) {
+      if (Date.now() - (this.tabAt ?? 0) > 80) this.move(e.modifiers.shift ? -1 : 1, cx);
+      cx.stop_propagation();
+      return;
+    }
     if (this.slot === "message" || !plain) return;
     if (e.key === "left" || e.key === "right") this.move(e.key === "left" ? -1 : 1, cx);
     else if (e.key === "up" || e.key === "down") this.spin(e.key === "up" ? -1 : 1, cx);
@@ -305,22 +346,18 @@ export default class RemoteSession extends View {
       .border_color(t.border).text_size(12).text_color(t.foreground).hover(s => s.bg(t.hover))
       .child(label).on_click((_e, cx) => onClick(cx));
 
-    let strip = h_flex().id("strip").relative().flex_none().w(STRIP_W).max_w("96%").h(open ? OPEN_H : REST_H)
-      .items_center().gap(16).px(18).overflow_hidden().font_family(settings().font || "monospace")
-      .bg(t.popover).border_1().border_color(t.border).rounded(10).shadow_xl()
-      .top(up ? -(OPEN_H + 20) : 10).opacity(up ? 0 : 1).transition("top", slide).transition("opacity", slide)
-      // A press on the strip is not a click outside.
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => cx.stop_propagation())
-      .child(tag);
+    const mac = appWindow()?.platform !== "linux";
+    // The sentence row. While a slot spins it is five rows tall, with the choices on its middle row.
+    let line = h_flex().id("line").flex_none().w_full().h(open ? OPEN_H : REST_H).items_center().gap(16).px(18)
+      .font_family(settings().font || "monospace").child(tag);
 
     if (this.phase === "error") {
-      strip = strip
+      line = line
         .child(div().flex_1().min_w(0).truncate().text_size(15).text_color(t.blocked).child(this.error))
         .child(link("retry", "Try again", cx => this.connect(cx)))
         .child(hints(["↵", "try again"], ["esc", "close"]));
     } else if (!ready) {
-      strip = strip
+      line = line
         .child(div().flex_1().min_w(0).truncate().text_size(15).text_color(t.working).child(this.status))
         .when(Boolean(this.login), el => el.child(link("reopen", "Open sign-in again", () => openLink(this.login))))
         .child(hints(["esc", "close"]));
@@ -328,16 +365,30 @@ export default class RemoteSession extends View {
       const word = text => div().flex_none().text_size(18).text_color(alpha(t.dim, 0.6)).child(text);
       const slots = [["agent", t.ansi3], ["model", t.ansi6], ["effort", t.ansi13]]
         .map(([name, color]) => this.slotView(t, name, color, open)).filter(Boolean);
-      strip = strip
+      line = line
         .children(slots)
         .child(word("in"))
         .child(this.slotView(t, "folder", t.ansi2, open) ?? word("no folders"))
-        .child(h_flex().id("message").flex_1().min_w(0).items_center().gap(9).text_size(18)
-          .on_mouse_down("left", (_e, cx) => { if (this.slot !== "message") this.focusSlot("message", cx); })
-          .child(div().text_color(t.accent).child("❯"))
-          .child(div().flex_1().min_w(0).child(Input.new(this.message))))
-        .child(open ? hints(["⇥", "slot"], ["↑↓", "spin"], ["↵", "start"]) : hints(["⇥", "slots"], ["↵", "start"]));
+        .child(div().flex_1())
+        .child(open ? hints(["⇥", "slot"], ["↑↓", "spin"], ["↵", "start"])
+          : hints(["⇥", "slots"], [mac ? "⌘↵" : "Ctrl+↵", "start"]));
     }
+
+    // The message has its own section under the sentence, and grows as it is written.
+    const message = h_flex().id("message").flex_none().w_full().items_start().gap(9).px(18).py(12)
+      .border_t(1).border_color(alpha(t.border, 0.7)).bg(alpha(t.background, 0.5)).text_size(15)
+      .on_mouse_down("left", (_e, cx) => { if (this.slot !== "message") this.focusSlot("message", cx); })
+      .child(div().flex_none().text_color(open ? t.dim : t.accent).child("❯"))
+      .child(div().flex_1().min_w(0).child(Textarea.new(this.message).w_full().text_color(t.foreground)));
+
+    const strip = v_flex().id("strip").relative().flex_none().w(STRIP_W).max_w("96%").overflow_hidden()
+      .bg(t.popover).border_1().border_color(t.border).rounded(10).shadow_xl()
+      .top(up ? -40 : 10).opacity(up ? 0 : 1).transition("top", slide).transition("opacity", slide)
+      // A press on the strip is not a click outside.
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(line)
+      .when(ready, el => el.child(message));
 
     // The whole window: the space around the strip is a click outside. A window overlay, so Esc
     // reaches the mod and the strip can slide back up. Windows have no dim, so the mod draws its own.
