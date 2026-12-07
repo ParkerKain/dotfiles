@@ -61,7 +61,7 @@
 
     {"name": "new-tab-folder", "mod": "my-tabs", "about": "A new tab starts in the focused terminal's folder, not the space's",
      "steps": [
-      {"send": "cd {home}/other"}, {"remember": "before"}, {"do": "tab.new", "args": {"name": "second"}, "settle": 1.0},
+      {"send": "cd {home}/other", "settle": 3.0}, {"remember": "before"}, {"do": "tab.new", "args": {"name": "second"}, "settle": 1.0},
       {"cwd": "{home}/other", "since": "before"}, {"keyboard": "terminal", "for": 1.0}
      ]},
     {"name": "new-tab-explicit-folder", "mod": "my-tabs", "about": "A new tab asked to start in another folder starts there, not in the selected tab's folder",
@@ -72,7 +72,7 @@
      ]},
     {"name": "split-folder", "mod": "pane-header", "about": "A split starts in the folder of the pane it splits, not the space's",
      "steps": [
-      {"send": "cd {home}/other"}, {"remember": "before"}, {"do": "pane.split", "args": {"direction": "right"}, "settle": 1.0},
+      {"send": "cd {home}/other", "settle": 3.0}, {"remember": "before"}, {"do": "pane.split", "args": {"direction": "right"}, "settle": 1.0},
       {"cwd": "{home}/other", "since": "before"}
      ]},
     {"name": "launcher-folder", "mod": "session-launcher", "about": "A session New session routes to a folder starts its agent in that folder (projects.py start with a fixed route)",
