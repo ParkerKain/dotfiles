@@ -13,7 +13,7 @@ herdr-app/smoke/run --front            # exact text field focus (takes your keyb
 herdr-app/smoke/run --out <folder>     # where shots and report.json go (default: a temp folder)
 ```
 
-`agent-wt merge` runs it when the diff touches a path in the repo's `smoke.when` list in the kit's `tools/worktrees/repos.json` (for dotfiles: `mods/`, `lib/`, `layouts/`, `machines/`, `smoke/`, `themes/`, `looks/`, `link.py`, `look.py`, `machine.py` and `settings.base.json` under `herdr-app/`). A failed check blocks the merge. It exits 3 and merges with a note when Herdr can't run: no app, Herdr isn't running, or the screen is locked.
+`agent-wt merge` runs it when the diff touches a path in the repo's `smoke.when` list in the kit's `tools/worktrees/repos.json` (for dotfiles: `mods/`, `lib/`, `layouts/`, `machines/`, `smoke/`, `themes/`, `looks/`, `link.py`, `look.py`, `machine.py` and `settings.base.json` under `herdr-app/`). When every such path is inside one mod folder under `herdr-app/mods/` (or the kit's `herdr-mods/`), it runs only those mods' checks (`--only <mod,...>`), and none when no check covers them. A change to anything shared runs every check. A failed check blocks the merge. It exits 3 and merges with a note when Herdr can't run: no app, Herdr isn't running, or the screen is locked.
 
 ## What it runs in
 
