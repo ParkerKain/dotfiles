@@ -123,3 +123,5 @@ herdr-app/test/run
 herdr-app/smoke/run
 ```
 
+Run the changed mod's live check before you merge, with `herdr-app/smoke/run --only <check>` (`--list` shows the names, and each takes about 15 seconds). When you add a key, a panel state or a mod, add steps or a check for it in the same change, because a check only catches what its steps look at.
+

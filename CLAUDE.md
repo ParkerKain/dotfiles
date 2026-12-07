@@ -20,6 +20,8 @@ herdr-app/test/run
 
 It runs the Python test discoveries, `node --test`, a syntax check of every mod module and ruff (rules in `ruff.toml`). `agent-wt merge` runs it before it fast-forwards main.
 
+`herdr-app/smoke/run` is the live check of every mod in a second Herdr window. Run the changed mod's live check before you merge, with `herdr-app/smoke/run --only <check>` (`--list` shows the names, and each takes about 15 seconds). When you add a key, a panel state or a mod, add steps or a check for it in the same change, because a check only catches what its steps look at. Checks for these mods are in `herdr-app/smoke/panels.json`, and its README lists every step.
+
 ## How linking works
 
 - **Mac shell and app config.** The files in `~` are relative symlinks into this checkout, in the layout stow makes (`~/.zshrc`, `~/zsh`, `~/Brewfile`, `~/.config/nvim`, `~/.claude/CLAUDE.md` and the others below). `.stow-local-ignore` lists what stow skips. `herdr-app/`, `herdr/`, `docs/` and `tests/` are not linked into `~` today and `stow .` would link them, so add a new link by hand, relative to the link's folder (`~/.zshrc -> dotfiles/.zshrc`, `~/.config/nvim -> ../dotfiles/.config/nvim`).
