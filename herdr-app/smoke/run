@@ -681,9 +681,21 @@ class Runner:
             self.check_cwd(step, ctx)
         elif "send" in step:
             self.since = time.time() * 1000
-            r = self.w.hc("send", str(step.get("to") or self.home_terminal), step["send"])
+            line, landed = step["send"], None
+            if line.startswith("cd "):
+                # A shell that is still starting takes the line late, and the next step would then
+                # start from the old folder. The shell writes a marker once the cd has run.
+                landed = Path(line[3:].strip()) / ".smoke-cd"
+                landed.unlink(missing_ok=True)
+                line = f"{line} && : > .smoke-cd"
+            r = self.w.hc("send", str(step.get("to") or self.home_terminal), line)
             if r is None or (isinstance(r, dict) and r.get("error")):
                 raise Failed(f"hc send failed: {r}")
+            deadline = time.time() + step.get("within", 15)
+            while landed and not landed.exists():
+                if time.time() > deadline:
+                    raise Failed(f"the terminal did not run `{step['send']}` within {step.get('within', 15)}s")
+                time.sleep(0.2)
             time.sleep(step.get("settle", 0.6))
         elif "launcher" in step:
             self.launch(step)

@@ -46,7 +46,7 @@ Checks for this repo's mods are in `panels.json`. The kit's are in its `herdr-mo
 | `{"focus_unchanged": "x"}` | the selected space, tab and pane are the same as at `x`. |
 | `{"look_unchanged": "x"}` | settings.json and the theme and layout the window shows are the same as at `x`. |
 | `{"mark_calls": "x"}`, `{"called": "<cli>", "since": "x"}` | the panel ran that CLI again since `x`. `"with"` is text the call must contain, `"times"` how many calls. |
-| `{"send": "<text>", "to": "<terminal>"}` | types a line into a terminal with `hc send` (the check's terminal by default). |
+| `{"send": "<text>", "to": "<terminal>"}` | types a line into a terminal with `hc send` (the check's terminal by default). After a `cd` it waits until the terminal is in that folder. |
 | `{"launcher": "<folder>", "agent": "claude"}` | starts a session the way New session does once it has a route, with `projects.py start` and that folder as the fixed route. No model is asked. |
 | `{"stub": "claude", "started_in": "<folder>"}` | the stubbed program last started in that folder. |
 | `{"write": "<path>", "text": ...}` | writes a fixture file inside the test folder. |
