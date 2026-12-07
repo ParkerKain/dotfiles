@@ -30,6 +30,16 @@ function tabName(row) {
   return /^\d*$/.test(row.tab) ? label(row).slice(0, 40) : row.tab;
 }
 
+// A space on this Mac for the restored tab: its old space, else the one whose folder holds
+// its folder, else the shown one. Left out, Herdr may pick a remote machine's space (Omarchy),
+// where the Mac folder doesn't exist and the tab never starts.
+function homeSpace(row) {
+  const local = spaces().filter(s => !s.machine);
+  const inside = s => s.folder && (row.cwd === s.folder || row.cwd.startsWith(`${s.folder}/`));
+  const byFolder = local.filter(inside).sort((a, b) => b.folder.length - a.folder.length)[0];
+  return (local.find(s => s.id === row.space) ?? byFolder ?? local.find(s => s.active) ?? local[0])?.id;
+}
+
 export default class Revive extends View {
   init(_props, cx) {
     this.rows = [];
@@ -87,8 +97,7 @@ export default class Revive extends View {
           return;
         }
         const plan = JSON.parse(r.stdout);
-        const args = { name: tabName(row), folder: row.cwd };
-        if (spaces().some(s => s.id === row.space)) args.space = row.space;
+        const args = { name: tabName(row), folder: row.cwd, space: homeSpace(row) };
         if (plan.argv) args.argv = plan.argv;
         run("tab.new", args);
         await hc(["label", row.address, `revive.restored=${Date.now()}`]);
