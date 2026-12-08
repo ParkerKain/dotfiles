@@ -9,7 +9,7 @@ export const PICKS = "demo.showcase";
 
 // Mods that read Parker's work data or name his spaces. Each one honors props.showcase: the
 // kit's panels read tools/demo-data, space-sessions and my-tabs show only the picked spaces and tabs.
-export const FAKE_DATA = ["ops-tasks", "day-view", "day-strip", "glances", "artifacts", "factory", "lock-in",
+export const FAKE_DATA = ["ops-tasks", "day-view", "day-strip", "glances", "artifacts", "factory",
   "claude-usage", "space-sessions", "my-tabs"];
 // Mods that show nothing private, kept as they are. Files and Changes show the picked space's own
 // folder, as Present does. Every mod in neither list (the call sheet, Jobs, anything added to the

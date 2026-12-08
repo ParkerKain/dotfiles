@@ -1,7 +1,7 @@
 // Parker's tab bar: a clone of the shipped tab bar with buttons for the side panels the
 // layout has, plus Music where the music mod is installed (with props.demo, Files and
 // Changes only). When the layout has a "glances" block (the kit's status-bar glances for
-// Tasks, Calendar, Lock-in, Factory and Artifacts), the bar drops the buttons the glances
+// Tasks, Calendar, Factory and Artifacts), the bar drops the buttons the glances
 // cover. Every panel still toggles from its my-tabs.panel-<id> command. Opening or closing
 // a panel goes through the shared "panel.motion" handshake, so panels that honor it
 // (ops-tasks, artifacts) fade and slide in and out.
@@ -71,8 +71,6 @@ export default class Tabs extends View {
     // Keys (keys.json): my-tabs.panel-<id> toggles a side panel like its button, and
     // my-tabs.open-<id> only opens it (for links from other mods);
     // my-tabs.refresh reloads whichever panel is showing.
-    // my-tabs.lock-in-pick stamps "lock-in.pick" for the kit's Lock-in mod, and shows a
-    // Lock-in band first where a layout still has one hidden.
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
@@ -80,7 +78,6 @@ export default class Tabs extends View {
         if (command.startsWith("open-")) this.togglePanel(command.slice(5), cx, true);
         if (command === "refresh") this.refreshPanel();
         if (command === "hints") this.hintPanel();
-        if (command === "lock-in-pick") this.pickLockIn();
         if (command === "zoom-panel") this.zoomPanel();
         cx.notify();
       }
@@ -165,16 +162,6 @@ export default class Tabs extends View {
       run("layout.show", { id: "panel" });
       motion(id, "in");
     }
-  }
-
-  // Lock-in is a floating block that renders nothing until asked (lock-in.pick, Cmd+Shift+S).
-  // The stamp keeps older callers of this command working. reveal: a hidden band was shown
-  // for the pick, so it hides again once the pick is done.
-  pickLockIn() {
-    const band = find(layout(), "lock-in");
-    const reveal = Boolean(band?.hidden);
-    if (reveal) run("layout.show", { id: "lock-in" });
-    setShared("lock-in.pick", { at: Date.now(), reveal });
   }
 
   // Fades the panel's content out, then hides the column, unless something reopened it.

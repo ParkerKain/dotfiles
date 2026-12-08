@@ -53,7 +53,7 @@ APP_BIN = APP / "Contents/MacOS/Herdr"
 STATE = Path.home() / ".local/state/herdr-smoke"   # short on purpose: the core's socket path is capped near 100 bytes
 REAL_BIN = Path.home() / ".local/bin"
 SESSION = "smoke"
-DEMO_TOOLS = ("ops-tasks", "day-view", "artifacts", "factory", "lock-in", "claude-usage", "session-context")
+DEMO_TOOLS = ("ops-tasks", "day-view", "artifacts", "factory", "claude-usage", "session-context")
 # CLIs a panel reads, each behind a shim that logs its calls: the kit's fake-data tools, and the job engine.
 LOGGED_TOOLS = DEMO_TOOLS + ("job",)
 SKIP = 3

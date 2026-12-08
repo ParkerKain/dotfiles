@@ -28,9 +28,9 @@ test('Showcase copies the layout with every work-data mod on fake data', () => {
     if (lib.FAKE_DATA.includes(b.content.mod)) assert.equal(b.content.props?.showcase, true, b.content.mod);
     else assert.notEqual(b.content.props?.showcase, true, b.content.mod);
   }
-  // Every data panel in Parker, including the floating Lock-in, is covered.
+  // Every data panel in Parker is covered.
   const seen = new Set(mods.map(b => b.content.mod));
-  for (const mod of ['ops-tasks', 'day-view', 'day-strip', 'glances', 'artifacts', 'factory', 'lock-in', 'claude-usage', 'space-sessions', 'my-tabs'])
+  for (const mod of ['ops-tasks', 'day-view', 'day-strip', 'glances', 'artifacts', 'factory', 'claude-usage', 'space-sessions', 'my-tabs'])
     assert.ok(seen.has(mod), mod);
   assert.equal(out.toast, 'demo-quiet');
 });

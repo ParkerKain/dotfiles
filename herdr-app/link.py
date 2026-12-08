@@ -10,7 +10,7 @@ What it does, from herdr-app/machines/<machine>.toml:
 - settings.json: merges settings.base.json and machines/<machine>/settings.json into
   Herdr's settings, keeping what Herdr writes itself (zoom, sizes you never set here).
 - layouts: links each listed layout. Where a layout has blocks whose mod this machine
-  doesn't have (Tasks, the day strip, glances and the floating Lock-in on Omarchy), it
+  doesn't have (Tasks, the day strip and glances on Omarchy), it
   writes a copy without them instead.
 - themes: links every theme.
 - mods: links each listed mod, and removes links to dotfiles mods the machine no longer lists.

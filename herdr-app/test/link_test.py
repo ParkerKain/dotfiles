@@ -20,9 +20,8 @@ import link  # noqa: E402
 BASE_THEME = json.loads((ROOT / "settings.base.json").read_text())["theme"]
 
 WORK_PANELS = {"ops-tasks", "day-view", "artifacts", "call-sheet", "factory", "claude-usage"}
-# Kit mods outside the side panel: the day strip band, the glances status block, the
-# and floating Lock-in.
-KIT_MODS = WORK_PANELS | {"day-strip", "glances", "lock-in"}
+# Kit mods outside the side panel: the day strip band and the glances status block.
+KIT_MODS = WORK_PANELS | {"day-strip", "glances"}
 
 
 def mods_in(layout):
@@ -161,9 +160,9 @@ class LinkTest(unittest.TestCase):
 
     def test_drop_panels_drops_floating_blocks_and_falls_back_for_header_and_toast(self):
         layout = {"id": "root", "toast": "parker-toast", "children": [
-            {"id": "work-body", "floating": [{"id": "lock-in", "content": {"mod": "lock-in"}}], "children": [
+            {"id": "work-body", "floating": [{"id": "banner", "content": {"mod": "banner"}}], "children": [
                 {"id": "main", "content": {"tab": "active", "pane": {"header": {"content": {"mod": "pane-header"}, "height": 30}}}}]}]}
-        trimmed = link.drop_panels(layout, {"lock-in", "pane-header", "parker-toast"})
+        trimmed = link.drop_panels(layout, {"banner", "pane-header", "parker-toast"})
         self.assertNotIn("toast", trimmed)
         body = trimmed["children"][0]
         self.assertNotIn("floating", body)

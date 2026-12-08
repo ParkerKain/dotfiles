@@ -1,12 +1,11 @@
 // Toasts that know their source. The layout root's "toast": "parker-toast" draws every
 // notification with it (Herdr's own and every notify()).
 //
-// Each toast works out where it came from (Calendar, Factory, Artifacts, Tasks, Lock-in,
+// Each toast works out where it came from (Calendar, Factory, Artifacts, Tasks,
 // Jobs) from its props and wears that source's glyph and color. A thin bar along the
 // bottom drains over the toast's timeout. A toast arrives with a small spring bounce
 // and a flash of its color. Clicking runs its action, else opens its link (a Zoom link
-// joins the call, an artifact link opens the page), else opens the source's panel (or,
-// for Lock-in, runs lock-in.pick). Everything the shipped toast does still works: icons,
+// joins the call, an artifact link opens the page), else opens the source's panel. Everything the shipped toast does still works: icons,
 // level dots, fitHeight and the "needs login" copy button.
 //
 // Opened with no notification (the palette's "Toast demo" runs
@@ -30,7 +29,6 @@ const SOURCES = {
   factory: { label: "Factory", glyph: "⚙", color: t => t.ansi3 ?? "#f6c177", panel: "factory" },
   artifacts: { label: "Artifacts", glyph: "◆", color: t => t.ansi4 ?? "#9ccfd8", panel: "artifacts" },
   tasks: { label: "Tasks", glyph: "✓", color: t => t.ansi5 ?? "#c4a7e7", panel: "ops-tasks" },
-  lockin: { label: "Lock-in", glyph: "◉", color: t => t.ansi1 ?? "#eb6f92", command: "lock-in.pick" },
   jobs: { label: "Jobs", glyph: "▸", color: t => t.ansi2 ?? "#31748f", panel: "jobs" },
 };
 
@@ -42,12 +40,11 @@ export function sourceOf(p) {
   const alias = { dayview: "calendar", opstasks: "tasks", task: "tasks", job: "jobs", artifact: "artifacts" };
   if (SOURCES[alias[explicit] ?? explicit]) return alias[explicit] ?? explicit;
   const target = String(p.action?.args?.name ?? p.action?.args?.child ?? p.action?.args?.mod ?? "").toLowerCase();
-  for (const [key, s] of Object.entries(SOURCES)) if (target && (target === key || target === s.panel || (key === "lockin" && target === "lock-in"))) return key;
+  for (const [key, s] of Object.entries(SOURCES)) if (target && (target === key || target === s.panel)) return key;
   const title = String(p.title ?? ""), text = `${title} ${p.body ?? ""}`;
   if (/^factory\b/i.test(title) || /^(Filed|Retrying|Answered) [A-Z]+-\d+/.test(title)) return "factory";
   if (/^(calendar|meeting)\b/i.test(title) || /zoom\.us\/|teams\.microsoft\.com\/|meet\.google\.com\//i.test(text) || /\b(call|meeting) (starts|in \d)/i.test(text)) return "calendar";
   if (/^artifacts?\b/i.test(title) || /claude\.ai\/(code\/)?artifacts?\b/i.test(text)) return "artifacts";
-  if (/^lock-?in\b/i.test(title)) return "lockin";
   if (/^jobs?\b/i.test(title)) return "jobs";
   if (/^tasks?\b/i.test(title) || /\btask (due|overdue|done)\b/i.test(text)) return "tasks";
   return null;

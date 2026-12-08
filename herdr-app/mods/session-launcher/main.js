@@ -8,7 +8,7 @@ import { frame, hints, isIndent, line, link, screen, section, slot, slug, tag, t
 // the top edge of the window: agent, model, effort and repo are slots in one sentence, with the
 // request in its own multi-line section underneath. Tab moves between slots, Up and Down spin
 // the focused slot like a drum, and the repo slot holds the repos the request could go to, with
-// the router's pick chosen. Tasks Play (ops-tasks) and the Lock-in fix (lock-in) open it the same
+// the router's pick chosen. Tasks Play (ops-tasks) opens it the same
 // way with props {task}. The overlay is a frameless window that covers the window (mod.json).
 const HELPER = `${appHome()}/mods/session-launcher/projects.py`;
 // Jobs for the detached start, one file each.

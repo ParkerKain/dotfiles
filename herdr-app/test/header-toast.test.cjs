@@ -84,7 +84,7 @@ test('toast renders a plain notification at each level', () => {
 test('toast renders each source with its chip and tooltip', () => {
   assert.deepEqual(toast({title: 'Calendar: Discovery starts in 5 min', body: 'https://zoom.us/j/1', overlay: 'o1'}).tips, ['Join call']);
   assert.deepEqual(toast({title: 'Artifacts: page published', body: 'https://claude.ai/code/artifacts', overlay: 'o1'}).tips, ['Open page']);
-  for (const title of ['Factory: question on OPS-412', 'Tasks: 3 due', 'Jobs: session-prep done', 'Lock-in: 2 to lock']) {
+  for (const title of ['Factory: question on OPS-412', 'Tasks: 3 due', 'Jobs: session-prep done']) {
     assert.equal(toast({title, overlay: 'o1', source: title.split(':')[0]}).tips.length, 1, title);
   }
 });

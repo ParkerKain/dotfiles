@@ -204,17 +204,7 @@
             }
           ],
           "padding": 8,
-          "gap": 8,
-          "floating": [
-            {
-              "id": "lock-in",
-              "content": {
-                "mod": "lock-in"
-              },
-              "edge": "top",
-              "align": "center"
-            }
-          ]
+          "gap": 8
         },
         {
           "id": "status-row",
