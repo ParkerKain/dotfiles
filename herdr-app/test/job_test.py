@@ -474,7 +474,7 @@ esac
     def test_a_slow_start_with_no_readable_screen_records_as_before(self):
         self.write("prep", f'repo = "{self.repo}"\nagent = "codex"\nprompt = "x"\nclose_when_done = true\n')
         self.fake_session("idle", turn=0)  # read answers {}, as an older hc would
-        r = self.job("run", "prep", env={"JOB_POLL_SECONDS": "0.0001"}, check=False)
+        self.assertEqual(self.job("run", "prep", env={"JOB_POLL_SECONDS": "0.0001"}, check=False).returncode, 2)
         runs = [json.loads(line) for line in (self.tmp / "state/runs.jsonl").read_text().splitlines()]
         self.assertNotIn("screen", runs[1])
         self.assertEqual(runs[-1]["outcome"], "error: agent did not start a turn in 10 minutes")
