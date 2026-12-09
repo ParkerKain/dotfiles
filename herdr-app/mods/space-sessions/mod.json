@@ -3,6 +3,7 @@
   "title": "Spaces and sessions",
   "focusable": true,
   "palette": [
+    { "title": "Settle agent", "command": "space-sessions.settle", "words": "agent settle unsettle handled done read dismiss waiting" },
     { "title": "Next waiting agent", "command": "space-sessions.next-waiting", "words": "agent waiting blocked done next needs you jump" },
     { "title": "Showcase: choose what shows", "command": "space-sessions.demo-pick", "group": "Demo", "words": "demo showcase hide spaces tabs sidebar pick" }
   ]

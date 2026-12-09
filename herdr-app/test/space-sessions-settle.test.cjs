@@ -9,7 +9,7 @@ const root = join(__dirname, '..');
 
 const load = file => readFileSync(join(root, 'mods/space-sessions', file), 'utf8').replace(/^export /gm, '');
 const ctx = {};
-vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
+vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
 const {waitState, waitingRule, kidStatuses, settledTurn, settleLabel, unreadLabel, snoozePresets, tabSettled, isWaiting, waitingAgents, nextWaiting} = ctx.s;
 const NOW = 1_700_000_000_000;
 const a = (status, address = 'x') => ({address, status});
@@ -137,4 +137,84 @@ test('a tab folds into Settled only when nothing in it works or waits', () => {
   assert.equal(tabSettled(['settled', null], ['idle', 'working']), false);
   assert.equal(tabSettled([null]), false);
   assert.equal(tabSettled(['snoozed']), false);
+});
+
+test('a row shows one dot: blocked, done, unread, working, then seen', () => {
+  const {dotFor} = ctx.s2;
+  assert.equal(dotFor(['idle', 'blocked', 'done']), 'blocked');
+  assert.equal(dotFor(['idle', 'unread', 'done']), 'done');
+  assert.equal(dotFor(['idle', 'unread'], ['working']), 'unread');
+  assert.equal(dotFor(['idle', null], ['idle', 'working']), 'working');
+  assert.equal(dotFor(['idle']), 'idle');
+  assert.equal(dotFor(['settled', 'snoozed', null]), null);
+});
+
+// The commands, run through the mod with no Herdr.
+const {loadMod, element} = require('./_load.cjs');
+function sidebar({focusedPane = 'none', cores = [], agents = [], sample = false, hcCode = 0} = {}) {
+  const labelled = [], notes = [];
+  const context = {View: class {}, div: element, h_flex: element, v_flex: element, svg: element, image: element,
+    checking: () => sample, focused: () => ({pane: focusedPane}), layout: () => ({id: 'root', children: []}), panes: () => [],
+    run() {}, props: () => ({}), shared: () => null, setShared() {}, terminals: () => cores, agents: () => agents, spaces: () => [],
+    hc: async args => { labelled.push(args.join(' ')); return {code: hcCode, stdout: '', stderr: 'nope'}; },
+    exec: async () => ({stdout: '{}', code: 1}), home: () => '/nowhere', setAgentOrder() {},
+    notify: n => notes.push(n.title), nextCommand: () => new Promise(() => {}),
+    localStorage: {getItem: () => null, setItem() {}}};
+  loadMod(root, 'space-sessions', context);
+  const mod = new context.Mod();
+  mod.init({}, {focus_handle: () => ({focus() {}, is_focused: () => false}), spawn() {}, notify() {}, timer: {every() {}}});
+  return {mod, labelled, notes};
+}
+const settled = l => l.filter(x => x.startsWith('label ')).map(x => x.replace(/settled=\d{13}:/, 'settled=<ms>:'));
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+test('Cmd+Shift+S settles the agent in view, and again unsettles it', async () => {
+  const agents = [{address: 'm', tab: 'main', pane: 'pm', status: 'idle'}];
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents, cores: [{address: 'm', turn: 4, labels: {}}]});
+  mod.settleInView(); await tick();
+  assert.deepEqual(settled(labelled), ['label m settled=<ms>:4']);
+  assert.deepEqual(notes, ['Settled']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents, cores: [{address: 'm', turn: 4, labels: {settled: '1:4'}}]}));
+  mod.settleInView(); await tick();
+  assert.deepEqual(labelled, ['label m settled=']);
+  assert.deepEqual(notes, ['Unsettled']);
+});
+
+test('settling a done agent works, a working one is refused, and nothing in view says so', async () => {
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'done'}], cores: [{address: 'm', turn: 2}]});
+  mod.settleInView(); await tick();
+  assert.deepEqual(settled(labelled), ['label m settled=<ms>:2']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'working'}], cores: [{address: 'm', turn: 2}]}));
+  mod.settleInView(); await tick();
+  assert.deepEqual(labelled, []); assert.deepEqual(notes, ['Still working']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'nowhere', agents: [{address: 'm', pane: 'pm', status: 'idle'}]}));
+  mod.settleInView(); await tick();
+  assert.deepEqual(labelled, []); assert.deepEqual(notes, ['No agent in view']);
+});
+
+test('with a delegated child in view it settles the parent, and a refused write says so', async () => {
+  const agents = [{address: 'p', pane: 'pp', status: 'idle'}, {address: 'c', pane: 'pc', status: 'idle'}];
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pc', agents, cores: [{address: 'p', turn: 3}, {address: 'c', parent: 'p', turn: 1}]});
+  mod.settleInView(); await tick();
+  assert.deepEqual(settled(labelled), ['label p settled=<ms>:3']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pp', agents, cores: [{address: 'p', turn: 3}], hcCode: 1}));
+  mod.settleInView(); await tick();
+  assert.deepEqual(notes, ["Couldn't update the agent"]);
+});
+
+test('in the sample (herdr-app check) settle writes nothing', async () => {
+  const {mod, labelled, notes} = sidebar({sample: true, focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'idle'}]});
+  mod.settleInView(); await tick();
+  assert.deepEqual(labelled, []); assert.deepEqual(notes, []);
+});
+
+test('Cmd+Shift+S is a free global key bound to settle, with a palette entry', () => {
+  const keys = JSON.parse(readFileSync(join(root, 'machines/mac/keys.json')));
+  assert.equal(keys.global['cmd-shift-s'], 'space-sessions.settle');
+  // The launcher keeps its own Cmd+Shift+S while it has focus, and Present sends it to the terminal.
+  assert.equal(keys['mod:session-launcher']['cmd-shift-s'], 'session-launcher.start');
+  assert.equal(keys['layout:Demo']['cmd-shift-s'], 'terminal');
+  const palette = JSON.parse(readFileSync(join(root, 'mods/space-sessions/mod.json'))).palette;
+  assert.ok(palette.some(p => p.command === 'space-sessions.settle'));
+  assert.ok(readFileSync(join(root, 'mods/space-sessions/main.js'), 'utf8').includes('command === "settle"'));
 });

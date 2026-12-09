@@ -14,6 +14,7 @@
     "cmd-]": "space-sessions.next-agent",
     "cmd-[": "space-sessions.prev-agent",
     "cmd-;": "space-sessions.next-waiting",
+    "cmd-shift-s": "space-sessions.settle",
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
     "cmd-shift-n": "mod.open:session-launcher",

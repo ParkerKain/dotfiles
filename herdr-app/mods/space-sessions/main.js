@@ -20,8 +20,8 @@ import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, pro
 import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } from "./model.js";
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
-import { nextWaiting } from "./waiting.js";
-import { waitingRule, kidStatuses } from "./settle.js";
+import { nextWaiting, isDelegatedChild } from "./waiting.js";
+import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, isWaiting, SETTLED } from "./settle.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -64,6 +64,7 @@ export default class SpaceSessions extends View {
         if (command === "next-agent") this.stepAgent(1);
         if (command === "prev-agent") this.stepAgent(-1);
         if (command === "next-waiting") this.nextWaitingAgent();
+        if (command === "settle") this.settleInView();
         if (command === "demo-pick") this.togglePicking();
         cx.notify();
       }
@@ -227,6 +228,44 @@ export default class SpaceSessions extends View {
   }
   say(title) { if (!this.sample) notify({ title, level: "info", timeout: 2000 }); }
 
+  // Waiting states for every agent, read once per render or command: address -> settle.js state.
+  waitStates(agents, list) {
+    const now = Date.now(), cores = new Map(list.map(c => [c.address, c])), kidsOf = kidStatuses(list);
+    return new Map(agents.map(a => [a.address, waitState(a, cores.get(a.address), now, kidsOf(a.address))]));
+  }
+  // The agent in view: the focused pane's, or for a delegated child in view, its top-level parent.
+  agentInView(list) {
+    const pane = focused()?.pane, all = this.allAgents();
+    let agent = all.find(a => a.pane === pane);
+    const core = agent && list.find(c => c.address === agent.address);
+    if (core && isDelegatedChild(core) && core.parent) agent = all.find(a => a.address === core.parent) ?? agent;
+    return agent ?? null;
+  }
+  // Write one label on an agent's terminal. An empty value clears it. Says so when it fails.
+  async writeLabel(address, key, value) {
+    if (this.sample) return false;
+    const r = await hc(["label", address, `${key}=${value}`]).catch(e => ({ code: 1, stderr: String(e) }));
+    if (r?.code === 0 || r?.code === undefined) return true;
+    notify({ title: "Couldn't update the agent", body: String(r.stderr ?? "").trim(), level: "error" });
+    return false;
+  }
+
+  // Cmd+Shift+S: settle the agent in view (it leaves the waiting set until new work), or unsettle
+  // a settled one. A working agent can't be settled: it will finish and say so.
+  settleInView() {
+    if (this.sample) return;
+    const list = terminals(), agent = this.agentInView(list);
+    if (!agent) { this.say("No agent in view"); return; }
+    this.settle(agent, list);
+  }
+  settle(agent, list = terminals()) {
+    const state = this.waitStates([agent], list).get(agent.address);
+    if (agent.status === "working") { this.say("Still working"); return; }
+    const core = list.find(c => c.address === agent.address);
+    const [key, value] = settleLabel(core, Date.now(), state);
+    this.writeLabel(agent.address, key, value).then(ok => { if (ok) this.say(state === SETTLED ? "Unsettled" : "Settled"); });
+  }
+
   startHints() {
     if (this.hinting) { this.endHints(); return; }
     const sidebar = find(layout(), "sidebar");
@@ -274,7 +313,15 @@ export default class SpaceSessions extends View {
     cx.notify();
   }
 
-  renderAgentRow(t, agent, space, tab) {
+  // A status dot: filled for blocked, done (and marked unread) and working, a ring for a
+  // finished agent you've seen. null draws nothing.
+  dot(t, kind) {
+    if (!kind) return null;
+    if (kind === "idle") return div().size(5).rounded(3).flex_none().border_1().border_color(t.done);
+    return div().size(5).rounded(3).flex_none().bg(t[kind === "unread" ? "done" : kind]);
+  }
+
+  renderAgentRow(t, agent, space, tab, state) {
     const program = agent.program;
     const selected = space.active && tab.active && agent.focused;
     const label = agent.pane_name || agent.title || program?.name || agent.address;
@@ -285,7 +332,7 @@ export default class SpaceSessions extends View {
       .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(11).text_color(t.dim) : image(program.icon).size(11)))
       .when(!program?.icon, el => el.child(div().w(11).flex_none().text_size(10).text_color(t.dim).child("›_")))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(selected ? t.foreground : t.dim).child(label))
-      .when(["working","blocked","done"].includes(agent.status), el => el.child(div().size(5).rounded(3).flex_none().bg(t[agent.status])));
+      .when(Boolean(dotFor([state], [agent.status])), el => el.child(this.dot(t, dotFor([state], [agent.status]))));
   }
 
   // In Showcase the screen may only show a picked space and an unhidden tab. Closing a tab, picking
@@ -322,7 +369,11 @@ export default class SpaceSessions extends View {
     const keys = [...new Set(this.allSpaces().map(s => this.machineKey(s)))].sort((a, b) => (a ? 1 : 0) - (b ? 1 : 0));
     const multi = keys.length > 1;
     const {all, ownersOf, ordered} = this.orderedAgents();
-    const cores = new Map((this.sample ? [] : terminals()).map(c => [c.address, c]));
+    const list = this.sample ? [] : terminals();
+    const cores = new Map(list.map(c => [c.address, c]));
+    // Sample agents have no terminals, so they keep Herdr's own status for their dots.
+    const states = this.sample ? new Map(allAgents.map(a => [a.address, ["blocked", "done"].includes(a.status) ? a.status : null]))
+      : this.waitStates(allAgents, list);
     const shown = all.filter(s => !multi || !this.collapsedMachines.has(this.machineKey(s)));
     const grouped = true;
     // agent.select and other built-in navigation use the sidebar order too.
@@ -371,12 +422,13 @@ export default class SpaceSessions extends View {
         const program = tabAgents[0]?.program;
         const task = this.taskOfTab(tab, tabAgents, cores);
         const tabShown = !p || (spaceShown && !p.hidden.has(tab.id));
+        const tabDot = tabAgents.length ? dotFor(tabAgents.map(a => states.get(a.address)), tabAgents.map(a => a.status)) : null;
         const line = h_flex().gap(7).items_center()
           .when(Boolean(labelFor("tab", tab.id)), el => el.child(this.badge(t, labelFor("tab", tab.id))))
           .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(13).text_color(t.muted) : image(program.icon).size(13)))
           .when(!program?.icon, el => el.child(div().w(13).flex_none().text_size(11).text_color(t.dim).child("›_")))
           .child(div().flex_1().min_w(0).truncate().text_color(selected ? t.foreground : t.muted).child(tab.name))
-          .when(["working","blocked","done"].includes(tab.status), el => el.child(div().size(5).rounded(3).flex_none().bg(t[tab.status])))
+          .when(Boolean(tabDot), el => el.child(this.dot(t, tabDot)))
           .when(Boolean(p) && spaceShown, el => el.child(pickPill(tabShown)));
         // The task line sits under the name, past the icon, and opens the task in the Tasks panel.
         const taskLine = task && h_flex().id(`task-${tab.id}`).ml(20).min_w(0).rounded(3).cursor_pointer()
@@ -394,7 +446,7 @@ export default class SpaceSessions extends View {
           .bg(selected ? t.selected : "#00000000")
           .child(line)
           .when(Boolean(taskLine), el => el.child(taskLine));
-        const paneRows = tabAgents.length > 1 ? tabAgents.map(agent => this.renderAgentRow(t, agent, space, tab)) : [];
+        const paneRows = tabAgents.length > 1 ? tabAgents.map(agent => this.renderAgentRow(t, agent, space, tab, states.get(agent.address))) : [];
         return v_flex().id(`row-${tab.id}`).child(row)
           .when(paneRows.length > 0, el => el.child(v_flex().id(`panes-${tab.id}`).pl(20).pb(2).children(paneRows)))
           .when(childTabs(tab.id).length > 0 && depth < 4, el => el.child(v_flex().id(`owned-${tab.id}`).pl(14).children(

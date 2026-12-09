@@ -97,3 +97,15 @@ export function snoozePresets(now) {
 export function tabSettled(states, statuses = []) {
   return states.includes(SETTLED) && !states.some(isWaiting) && !statuses.includes("working");
 }
+
+// The one dot a row shows for its agents: needing you, then unread news, then work, then a
+// finished agent you've seen (drawn as a ring). Settled, snoozed and never-ran agents show none.
+// `states` are the agents' waitState values and `statuses` their agents() statuses.
+export function dotFor(states, statuses = []) {
+  if (states.includes("blocked")) return "blocked";
+  if (states.includes("done")) return "done";
+  if (states.includes(UNREAD)) return UNREAD;
+  if (statuses.includes("working")) return "working";
+  if (states.includes("idle")) return "idle";
+  return null;
+}
