@@ -128,3 +128,11 @@ export function unreadToClear(marked, inView, left) {
   }
   return { clear, left: next };
 }
+
+// What shared("agents.waiting") holds for other mods (a Dock badge, a status line): how many
+// agents wait on you, how many of those are blocked, and their addresses in Cmd+; order.
+// `waiting` is waitingAgents()'s list and `states` the waitState map.
+export function waitingSummary(waiting, states) {
+  const agents = waiting.map(a => a.address);
+  return { count: agents.length, blocked: agents.filter(x => states.get(x) === "blocked").length, agents };
+}

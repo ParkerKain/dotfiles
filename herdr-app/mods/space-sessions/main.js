@@ -14,14 +14,17 @@
 // Cmd+; (space-sessions.next-waiting) goes to the agent that has waited on you longest: blocked
 // first, then done, then marked unread, then finished and seen, oldest first, skipping delegated
 // children and settled or snoozed agents. The order is in waiting.js, what waits in settle.js.
+// Cmd+Shift+S settles the agent in view (settled=<ms>:<turn>), the palette snoozes it
+// (snoozed=<wake ms>) or marks it unread (unread=<turn>), settled and snoozed tabs fold into a
+// Settled row per space, and the waiting list goes to shared("agents.waiting").
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, props, shared, setShared, checking, setAgentOrder, openOverlay, nextCommand, terminals, notify } from "herdr";
 import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } from "./model.js";
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
-import { nextWaiting, isDelegatedChild } from "./waiting.js";
-import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, unreadLabel, unreadToClear, SETTLED, SNOOZED, UNREAD } from "./settle.js";
+import { nextWaiting, waitingAgents, isDelegatedChild } from "./waiting.js";
+import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, unreadLabel, unreadToClear, waitingSummary, SETTLED, SNOOZED, UNREAD } from "./settle.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -29,6 +32,8 @@ const REVEAL = "ops-tasks.reveal";
 // The panel motion handshake (my-tabs, glances): "in" lets the Tasks panel slide in.
 const MOTION = "panel.motion";
 const TASK_EVERY = 5 * 60 * 1000;
+// The waiting agents, for other mods (publishWaiting).
+const WAITING_KEY = "agents.waiting";
 const keyOf = task => `${task.source}:${task.kind}:${task.id}`;
 function promptKey(argv, tasks) {
   const prompt = argv?.[argv.length - 1];
@@ -313,6 +318,16 @@ export default class SpaceSessions extends View {
       this.writeLabel(address, UNREAD, "").finally(() => this.clearingUnread.delete(address));
     }
   }
+  // shared("agents.waiting") for other mods: { count, blocked, agents }. Written only when it
+  // changes. Showcase sees only shown agents, and the sample isn't real, so neither writes it.
+  publishWaiting(ordered, cores, states, list) {
+    if (this.sample || showcase()) return;
+    const summary = waitingSummary(waitingAgents(ordered, cores, waitingRule(Date.now(), kidStatuses(list))), states);
+    const text = JSON.stringify(summary);
+    if (text === this.publishedWaiting) return;
+    this.publishedWaiting = text;
+    setShared(WAITING_KEY, summary);
+  }
   settle(agent, list = terminals()) {
     const state = this.waitStates([agent], list).get(agent.address);
     if (agent.status === "working") { this.say("Still working"); return; }
@@ -430,6 +445,7 @@ export default class SpaceSessions extends View {
     const states = this.sample ? new Map(allAgents.map(a => [a.address, ["blocked", "done"].includes(a.status) ? a.status : null]))
       : this.waitStates(allAgents, list);
     this.trackUnread(states, list);
+    this.publishWaiting(ordered, cores, states, list);
     const shown = all.filter(s => !multi || !this.collapsedMachines.has(this.machineKey(s)));
     const grouped = true;
     // agent.select and other built-in navigation use the sidebar order too.

@@ -9,7 +9,7 @@ const root = join(__dirname, '..');
 
 const load = file => readFileSync(join(root, 'mods/space-sessions', file), 'utf8').replace(/^export /gm, '');
 const ctx = {};
-vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor,snoozeLabel,unreadToClear};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
+vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor,snoozeLabel,unreadToClear,waitingSummary};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
 const {waitState, waitingRule, kidStatuses, settledTurn, settleLabel, unreadLabel, snoozePresets, tabSettled, isWaiting, waitingAgents, nextWaiting} = ctx.s;
 const NOW = 1_700_000_000_000;
 const a = (status, address = 'x') => ({address, status});
@@ -347,4 +347,28 @@ test('the sidebar clears an unread mark when focus leaves the agent and comes ba
   assert.deepEqual(labelled, []);
   focusedTo('pm'); mod.trackUnread(states(), marked); await tick();
   assert.deepEqual(labelled, ['label m unread=']);
+});
+
+test('shared agents.waiting holds the count, the blocked count and the Cmd+; order, written on change only', () => {
+  const sets = [];
+  const ids = [], el = () => element([], ids);
+  const agents = [{address: 'a', tab: 't', pane: 'pa', space: 's', status: 'idle', since: 5}, {address: 'b', tab: 't', pane: 'pb', space: 's', status: 'blocked', since: 9},
+    {address: 'c', tab: 't', pane: 'pc', space: 's', status: 'done', since: 1}, {address: 'd', tab: 't', pane: 'pd', space: 's', status: 'idle', since: 1}];
+  const cores = [{address: 'a', turn: 1}, {address: 'b', turn: 1}, {address: 'c', turn: 1}, {address: 'd', turn: 1, labels: {settled: '1:1'}}];
+  const context = {View: class {}, div: el, h_flex: el, v_flex: el, svg: el, image: el,
+    checking: () => false, focused: () => ({pane: 'none'}), layout: () => ({id: 'root', children: []}), panes: () => [],
+    run() {}, props: () => ({}), shared: () => null, setShared: (k, v) => sets.push([k, JSON.stringify(v)]), terminals: () => cores, agents: () => agents,
+    spaces: () => [{id: 's', name: 'S', active: true, tabs: [{id: 't', name: 'T', active: true}]}], hc: async () => ({code: 0}),
+    exec: async () => ({stdout: '{}', code: 1}), home: () => '/nowhere', setAgentOrder() {}, notify() {}, nextCommand: () => new Promise(() => {}),
+    openOverlay() {}, localStorage: {getItem: () => null, setItem() {}}};
+  loadMod(root, 'space-sessions', context);
+  const mod = new context.Mod();
+  mod.init({}, {focus_handle: () => ({focus() {}, is_focused: () => false}), spawn() {}, notify() {}, timer: {every() {}}});
+  mod.renderSpaces({}); mod.renderSpaces({});
+  const published = sets.filter(([k]) => k === 'agents.waiting');
+  assert.equal(published.length, 1);
+  assert.deepEqual(JSON.parse(published[0][1]), {count: 3, blocked: 1, agents: ['b', 'c', 'a']});
+  agents[1].status = 'working';
+  mod.renderSpaces({});
+  assert.deepEqual(JSON.parse(sets.filter(([k]) => k === 'agents.waiting').at(-1)[1]), {count: 2, blocked: 0, agents: ['c', 'a']});
 });
