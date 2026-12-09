@@ -6,8 +6,8 @@
 // Delegated children are skipped: a terminal with a Core parent or the herdr-delegate=1 label,
 // since their owner relays what they need.
 //
-// The settle work can pass its own rule later: rule(agent, core) returns a rank (lower goes
-// first) for a waiting agent, or null for one that isn't waiting (settled, snoozed, working).
+// main.js passes settle.js's waitingRule: rule(agent, core) returns a rank (lower goes first)
+// for a waiting agent, or null for one that isn't waiting (settled, snoozed, working).
 
 const RANK = { blocked: 0, done: 1 };
 export const blockedThenDone = agent => RANK[agent.status] ?? null;
@@ -55,13 +55,15 @@ export function nextWaiting(ordered, cores, current, rule = blockedThenDone, las
   const pick = (row, reason) => ({ agent: row.agent, reason, mark: { address: row.agent.address, rank: row.rank, since: row.since, index: row.index } });
   if (!rows.length) return { agent: null, reason: "none", mark: null };
   const at = current ? rows.findIndex(row => row.agent.address === current) : -1;
+  // Still on the agent the last press went to: carry on from where it stood then, since looking
+  // at it can change its rank (done turns idle) and move it in the list or out of it.
+  if (current && last?.address === current) {
+    const after = rows.find(row => row.agent.address !== current && compareRows(row, last) > 0);
+    if (after) return pick(after, "after-last");
+  }
   if (at >= 0) {
     if (rows.length === 1) return { agent: null, reason: "only-current", mark: null };
     return pick(rows[(at + 1) % rows.length], "after-current");
-  }
-  if (current && last?.address === current) {
-    const after = rows.find(row => compareRows(row, last) > 0);
-    if (after) return pick(after, "after-last");
   }
   return pick(rows[0], "first");
 }
