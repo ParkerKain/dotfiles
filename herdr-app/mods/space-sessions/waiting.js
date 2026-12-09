@@ -55,9 +55,10 @@ export function nextWaiting(ordered, cores, current, rule = blockedThenDone, las
   const pick = (row, reason) => ({ agent: row.agent, reason, mark: { address: row.agent.address, rank: row.rank, since: row.since, index: row.index } });
   if (!rows.length) return { agent: null, reason: "none", mark: null };
   const at = current ? rows.findIndex(row => row.agent.address === current) : -1;
-  // Still on the agent the last press went to: carry on from where it stood then, since looking
-  // at it can change its rank (done turns idle) and move it in the list or out of it.
-  if (current && last?.address === current) {
+  // Still on the agent the last press went to, and looking at it made it less urgent (done turns
+  // idle) or took it out of the list: carry on from where it stood then. If it became more
+  // urgent (blocked again), go on from where it stands now, so no blocked agent is skipped.
+  if (current && last?.address === current && (at < 0 || compareRows(rows[at], last) > 0)) {
     const after = rows.find(row => row.agent.address !== current && compareRows(row, last) > 0);
     if (after) return pick(after, "after-last");
   }

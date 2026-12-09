@@ -28,7 +28,8 @@ export function settledTurn(labels) {
 export function waitState(agent, core, now, kids = []) {
   const labels = core?.labels ?? {};
   const turn = num(core?.turn);
-  const status = agent?.status;
+  // A failed turn needs you as a question does. agents() has no word for it, so read the core's.
+  const status = core?.status === "error" ? "blocked" : agent?.status;
   // Needing you anywhere in it ends a settle and wakes a snooze.
   if (status === "blocked" || kids.includes("blocked")) return "blocked";
   if (status === "working") return null;
@@ -68,7 +69,9 @@ export function kidStatuses(cores) {
     if (seen.has(c.address)) return [];
     seen.add(c.address);
     // A sub-agent's done that Herdr's seen label covers has been read.
-    const own = c.status === "done" && num(c.labels?.["herdr.seen"]) >= num(c.turn) ? "idle" : c.status;
+    // A sub-agent's failed turn needs you as a block does.
+    const own = c.status === "error" ? "blocked"
+      : c.status === "done" && num(c.labels?.["herdr.seen"]) >= num(c.turn) ? "idle" : c.status;
     return [...(own ? [own] : []), ...under(c.address, seen)];
   });
   return address => under(address);

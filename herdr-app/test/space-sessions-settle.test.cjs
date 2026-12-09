@@ -220,10 +220,10 @@ test('Cmd+Shift+S is a free global key bound to settle, with a palette entry', (
   assert.ok(readFileSync(join(root, 'mods/space-sessions/main.js'), 'utf8').includes('command === "settle"'));
 });
 
-function rendered({cores, agents, tabs}) {
+function rendered({cores, agents, tabs, focus = () => 'none'}) {
   const ids = [], el = () => element([], ids);
   const context = {View: class {}, div: el, h_flex: el, v_flex: el, svg: el, image: el,
-    checking: () => false, focused: () => ({pane: 'none'}), layout: () => ({id: 'root', children: []}), panes: () => [],
+    checking: () => false, focused: () => ({pane: focus()}), layout: () => ({id: 'root', children: []}), panes: () => [],
     run() {}, props: () => ({showcase: true}), shared: () => ({spaces: ['s'], hidden_tabs: []}), setShared() {}, terminals: () => cores, agents: () => agents,
     spaces: () => [{id: 's', name: 'S', active: true, tabs}], hc: async () => ({code: 0}), exec: async () => ({stdout: '{}', code: 1}),
     home: () => '/nowhere', setAgentOrder() {}, notify() {}, nextCommand: () => new Promise(() => {}), openOverlay() {},
@@ -371,4 +371,63 @@ test('shared agents.waiting holds the count, the blocked count and the Cmd+; ord
   agents[1].status = 'working';
   mod.renderSpaces({});
   assert.deepEqual(JSON.parse(sets.filter(([k]) => k === 'agents.waiting').at(-1)[1]), {count: 2, blocked: 0, agents: ['c', 'a']});
+});
+
+// Review fixes.
+test('Cmd+; on an agent that went from done to blocked while in view goes to the next blocked one', () => {
+  const cores = new Map(['a', 'b', 'c'].map(id => [id, core(1)]));
+  const rows = s => [{address: 'a', status: s, since: 100}, {address: 'b', status: 'blocked', since: 400}, {address: 'c', status: 'done', since: 500}];
+  const first = nextWaiting(rows('done'), cores, 'elsewhere', waitingRule(NOW));
+  // b is blocked, so it comes first. Go to a by hand, as Parker might, with the mark on a.
+  const mark = {address: 'a', rank: 1, since: 100, index: 0};
+  assert.equal(first.agent.address, 'b');
+  assert.equal(nextWaiting(rows('blocked'), cores, 'a', waitingRule(NOW), mark).agent.address, 'b');
+  // Looking at a made it less urgent (done to idle): carry on from where it stood, to c.
+  assert.equal(nextWaiting(rows('idle'), cores, 'a', waitingRule(NOW), mark).agent.address, 'c');
+});
+
+test('a failed turn, its own or a sub-agent\'s, needs you and ends a settle or snooze', () => {
+  const labels = {settled: `${NOW}:3`, snoozed: String(NOW + 9e6)};
+  assert.equal(waitState(a('idle'), {turn: 3, labels, status: 'error'}, NOW), 'blocked');
+  const kidsOf = kidStatuses([{address: 'k', parent: 'p', status: 'error'}]);
+  assert.deepEqual([...kidsOf('p')], ['blocked']);
+  assert.equal(waitState(a('idle', 'p'), core(3, labels), NOW, kidsOf('p')), 'blocked');
+});
+
+test('settle refuses a blocked agent and wakes a snoozed one into Settled', async () => {
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'blocked'}], cores: [{address: 'm', turn: 2}]});
+  mod.settleInView(); await tick();
+  assert.deepEqual(labelled, []); assert.deepEqual(notes, ['It needs you now']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'idle'}],
+    cores: [{address: 'm', turn: 2, labels: {settled: '1:2', snoozed: String(Date.now() + 9e6)}}]}));
+  mod.settleInView(); await tick();
+  assert.deepEqual(settled(labelled), ['label m settled=<ms>:2', 'label m snoozed=']);
+  assert.deepEqual(notes, ['Settled']);
+});
+
+test('mark unread on a snoozed agent wakes it', async () => {
+  const {mod, labelled} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'idle'}],
+    cores: [{address: 'm', turn: 2, labels: {snoozed: String(Date.now() + 9e6)}}]});
+  mod.markUnreadInView(); await tick();
+  assert.deepEqual(labelled, ['label m unread=2', 'label m snoozed=']);
+});
+
+test('Cmd+] skips tabs folded in a closed Settled group, and they go last in agent order', () => {
+  const tabs = [{id: 'x', name: 'X', active: true}, {id: 's', name: 'S'}, {id: 'y', name: 'Y'}];
+  const agents = [{address: 'ax', tab: 'x', pane: 'px', space: 's', status: 'idle'}, {address: 'as', tab: 's', pane: 'ps', space: 's', status: 'idle'},
+    {address: 'ay', tab: 'y', pane: 'py', space: 's', status: 'idle'}];
+  const cores = [{address: 'ax', turn: 1}, {address: 'as', turn: 1, labels: {settled: '1:1'}}, {address: 'ay', turn: 1}];
+  let pane = 'px';
+  const {mod, render} = rendered({cores, agents, tabs, focus: () => pane});
+  render();
+  assert.deepEqual([...mod.orderedAgents().ordered.map(x => x.address)], ['ax', 'ay', 'as']);
+  const went = [];
+  mod.act = (n, args) => { if (n === 'pane.focus') { pane = args.pane; went.push(pane); } };
+  // Closed group: x, y, x. S is folded.
+  mod.stepAgent(1); mod.stepAgent(1);
+  assert.deepEqual(went, ['py', 'px']);
+  // Open group: x, y, then s at the bottom.
+  mod.openSettled.add('s'); render(); went.length = 0;
+  mod.stepAgent(1); mod.stepAgent(1); mod.stepAgent(1);
+  assert.deepEqual(went, ['py', 'ps', 'px']);
 });
