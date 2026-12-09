@@ -636,6 +636,35 @@ esac
         same = {"JOB_BOOT_TIME": "{ sec = 3000, usec = 0 }", "JOB_ZONE_CHANGED": "2000"}
         self.assertIsNone(json.loads(self.job("status", env=same).stdout)["clock"])
 
+    def test_the_clock_warning_goes_once_fires_since_the_change_are_on_time(self):
+        # macOS can rewrite /etc/localtime right after a restart (17:07:48 after a 17:06:14 boot on
+        # 2026-12-07). That reads as a zone change after boot, though launchd is on the right clock.
+        times = ["04:00", "16:00"]
+        self.installed_daily("brief", times)
+        now = int(time.time())
+        boot = now - 3 * 86400
+        env = {"JOB_BOOT_TIME": f"{{ sec = {boot}, usec = 0 }}", "JOB_ZONE_CHANGED": str(boot + 94)}
+        fired = sorted(s for s in self.slots(times, 3, now) if boot + 94 < s < now - 60)
+        runs = [{"job": "brief", "session": f"b-{s}", "address": "t1", "ts": s + 5, "via": "schedule"} for s in fired]
+        # Nothing has fired yet, or only once: the warning stands, because nothing has measured the clock.
+        for lines in ([], runs[:1]):
+            self.write_runs(lines)
+            self.assertIn("restart the Mac", json.loads(self.job("status", env=env).stdout)["clock"])
+        # Two fires on time: launchd is on the schedule's clock, so nothing tells Parker to restart.
+        self.write_runs(runs)
+        self.assertGreaterEqual(len(runs), 2)
+        data = json.loads(self.job("status", env=env).stdout)
+        self.assertIsNone(data["clock"])
+        self.assertIsNone(data["clock_offset"])
+        report = json.loads(self.job("missed", "--json", env=env).stdout)
+        self.assertIsNone(report["clock"])
+        self.assertIsNone(report["offset"])
+        self.assertEqual([i for i in report["items"] if i["slot"] in fired], [])
+        text = self.job("missed", env=env).stdout
+        self.assertNotIn("restart the Mac", text)
+        self.assertNotIn("offset:", text)
+        self.assertNotIn("restart the Mac", self.job("list", env=env).stderr)
+
     def test_run_and_check_refuse_the_other_kind(self):
         self.weekly()
         self.hook()

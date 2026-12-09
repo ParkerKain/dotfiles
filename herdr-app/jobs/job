@@ -1037,11 +1037,11 @@ def status():
     lines = run_lines()
     last = last_runs(lines)
     items = all_items()
-    offset = clock_offset(lines, items)
+    clock, offset = clock_state(lines, items)
     jobs = [broken_row(i) if "error" in i else job_status(i, last, lines, (offset or {}).get("seconds", 0))
             for i in items if i["kind"] == "job"]
     hooks = [broken_row(i) if "error" in i else hook_status(i) for i in items if i["kind"] == "hook"]
-    print(json.dumps({"ok": True, "machine": machine.name(), "paused": paused(), "clock": stale_clock(),
+    print(json.dumps({"ok": True, "machine": machine.name(), "paused": paused(), "clock": clock,
                       "clock_offset": offset, "jobs": jobs, "hooks": hooks}))
 
 
@@ -1101,6 +1101,23 @@ def clock_offset(lines=None, items=None, now=None, days=7):
     return {"seconds": int(round(median / 900) * 900), "median": int(median), "samples": len(diffs), "since": changed}
 
 
+def on_time(offset):
+    """True when at least two fires since the zone file changed ran on the schedule's own clock.
+    macOS can rewrite /etc/localtime right after a restart (17:07:48 after a 17:06:14 boot on
+    2026-12-07), which zone_change reads as a change launchd missed. Fires that land on their
+    slots say launchd has the right zone, so there is nothing to restart for."""
+    return bool(offset) and offset["seconds"] == 0 and offset["samples"] >= 2
+
+
+def clock_state(lines=None, items=None, now=None):
+    """(stale_clock warning, clock_offset) for everything that reports the clock: both None when the
+    zone never changed, or once the fires since it changed are on time."""
+    offset = clock_offset(lines, items, now)
+    if on_time(offset):
+        return None, None
+    return stale_clock(), offset
+
+
 def stamp(ts):
     return time.strftime("%a %b %-d %H:%M", time.localtime(ts))
 
@@ -1116,7 +1133,7 @@ def missed(days=7, now=None):
     now = int(now or time.time())
     start = now - days * 86400
     lines, items = run_lines(), {i["name"]: i for i in all_items()}
-    offset = clock_offset(lines, list(items.values()), now)
+    clock, offset = clock_state(lines, list(items.values()), now)
     shift, changed = (offset["seconds"], offset["since"]) if offset else (0, None)
     found, checked = [], []
     for name, kind in scheduler().installed():
@@ -1174,7 +1191,7 @@ def missed(days=7, now=None):
             if written:
                 item |= {"outcome": written, "detail": item["detail"] + f"; its agent wrote \"{written}\" to {name}.outcome"}
             found.append(item)
-    return {"ok": True, "days": days, "from": start, "to": now, "clock": stale_clock(), "offset": offset,
+    return {"ok": True, "days": days, "from": start, "to": now, "clock": clock, "offset": offset,
             "jobs": checked, "items": sorted(found, key=lambda i: (i.get("slot") or i.get("started") or 0, i["job"]))}
 
 
@@ -1313,7 +1330,7 @@ def main():
     args = p.parse_args()
 
     if args.cmd == "list":
-        if warning := stale_clock():
+        if warning := clock_state()[0]:
             print(f"warning: {warning}", file=sys.stderr)
         for item in all_items():
             if "error" in item:
@@ -1373,7 +1390,7 @@ def main():
         require_home_checkout()
         item = load(args.name)
         written = scheduler().install(item)
-        print(json.dumps({"ok": True, "installed": [str(p) for p in written]} | ({"warning": w} if (w := stale_clock()) else {})))
+        print(json.dumps({"ok": True, "installed": [str(p) for p in written]} | ({"warning": w} if (w := clock_state()[0]) else {})))
     elif args.cmd == "uninstall":
         # A definition that has been deleted can still be uninstalled by name.
         # Whatever is installed under this name goes, job or hook, even if the file changed kind or is gone.
