@@ -301,7 +301,7 @@ class CommandChecks(Base):
         self.assertEqual(ctx.results[0]["status"], "fail")
         self.assertEqual(ctx.results[0]["detail"], "would link /h/.local/bin/kit-doctor -> x")
 
-    def fake_agent_wt(self, kit, prune=None, status=None):
+    def fake_agent_wt(self, kit, prune=None, status=None, stderr=""):
         """An agent-wt that answers prune with `prune` (rows, or a string printed as is, or None for an
         old agent-wt with no prune command) and status with `status`, and records each call's arguments."""
         calls = kit / "calls.jsonl"
@@ -309,6 +309,7 @@ class CommandChecks(Base):
             "import json, sys",
             f"open({str(calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')",
             f"prune, status = {prune!r}, {status!r}",
+            f"sys.stderr.write({stderr!r})",
             "if sys.argv[1] == 'prune' and prune is not None:",
             "    print(prune if isinstance(prune, str) else json.dumps(prune))",
             "elif sys.argv[1] == 'status' and status is not None:",
@@ -348,7 +349,8 @@ class CommandChecks(Base):
         self.assertEqual(calls(), [["prune", "--json", "--offline"]])
         self.assertEqual([(r["status"], r["detail"]) for r in ctx.results],
                          [("ok", "2 checkouts, none safe to remove or needing a look")])
-        self.fake_agent_wt(kit, prune=[])
+        # A warning on stderr doesn't spoil the JSON on stdout.
+        self.fake_agent_wt(kit, prune=[], stderr="DeprecationWarning: something\n")
         self.assertEqual(self.statuses(self.run_check("worktrees"), "worktrees"), [("ok", "worktrees")])
 
     def test_worktrees_falls_back_to_status_with_a_warn_when_prune_cannot_answer(self):

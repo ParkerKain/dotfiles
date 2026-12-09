@@ -447,14 +447,21 @@ PRUNE_SAFE, PRUNE_LOOK, PRUNE_KEEP = "safe to remove", "needs a look", "keep"  #
 def prune_report(kit, offline):
     """agent-wt prune --json's rows, or (None, why) when prune is missing or its output can't be read."""
     args = [sys.executable, str(kit / "tools/worktrees/agent-wt"), "prune", "--json"] + (["--offline"] if offline else [])
-    code, out = run(args, timeout=300)
-    last = (out.strip().splitlines() or ["no output"])[-1]
-    if code != 0:
-        return None, f"exit {code}: {last}"
+    # stdout alone holds the JSON, so a warning on stderr can't break it. run() would merge the two.
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return None, "timed out after 300s"
+    except OSError as e:
+        return None, str(e)
+    out = r.stdout or ""
+    last = ((out + (r.stderr or "")).strip().splitlines() or ["no output"])[-1]
+    if r.returncode != 0:
+        return None, f"exit {r.returncode}: {last}"
     try:
         rows = json.loads(out)
     except ValueError:
-        return None, f"output is not JSON: {last}"
+        return None, f"output is not JSON: {(out.strip().splitlines() or ['no output'])[-1]}"
     if not isinstance(rows, list):
         return None, "output is not a list of rows"
     for r in rows:
