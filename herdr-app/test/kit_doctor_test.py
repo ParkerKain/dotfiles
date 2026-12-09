@@ -301,7 +301,75 @@ class CommandChecks(Base):
         self.assertEqual(ctx.results[0]["status"], "fail")
         self.assertEqual(ctx.results[0]["detail"], "would link /h/.local/bin/kit-doctor -> x")
 
-    def test_worktrees_warns_on_merged_or_old_ones_with_no_session(self):
+    def fake_agent_wt(self, kit, prune=None, status=None):
+        """An agent-wt that answers prune with `prune` (rows, or a string printed as is, or None for an
+        old agent-wt with no prune command) and status with `status`, and records each call's arguments."""
+        calls = kit / "calls.jsonl"
+        write(kit / "tools/worktrees/agent-wt", "\n".join([
+            "import json, sys",
+            f"open({str(calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')",
+            f"prune, status = {prune!r}, {status!r}",
+            "if sys.argv[1] == 'prune' and prune is not None:",
+            "    print(prune if isinstance(prune, str) else json.dumps(prune))",
+            "elif sys.argv[1] == 'status' and status is not None:",
+            "    print(json.dumps(status))",
+            "else:",
+            "    sys.exit('Unknown command: ' + ' '.join(sys.argv[1:]))",
+            ""]))
+        return lambda: [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+
+    def test_worktrees_warns_on_each_row_prune_marks_safe_or_needing_a_look(self):
+        kit = self.repo("kit")
+        rows = [{"kind": "worktree", "path": "/w/keep", "verdict": "keep", "reason": "a live session is in it"},
+                {"kind": "worktree", "path": str(self.home / "worktrees/ops/agenda"), "verdict": "needs a look",
+                 "reason": "1 file(s) flagged assume-unchanged or skip-worktree (Gemfile.lock)"},
+                {"kind": "clone", "path": "/w/a-clone", "verdict": "needs a look", "reason": "no remote"},
+                {"kind": "worktree", "path": "/w/z-merged", "verdict": "safe to remove", "reason": "its tip is already in the default branch"},
+                {"kind": "folder", "path": "/w/notes", "verdict": "keep", "reason": "not a git checkout"}]
+        calls = self.fake_agent_wt(kit, prune=rows)
+        ctx = self.run_check("worktrees")
+        self.assertEqual(calls(), [["prune", "--json"]])
+        # Safe rows first, then the ones that need a look, each sorted by full path (the test home is under
+        # /private or /var, before /w), and home shown as ~.
+        self.assertEqual(self.statuses(ctx, "worktrees"),
+                         [("warn", "/w/z-merged"), ("warn", "~/worktrees/ops/agenda"), ("warn", "/w/a-clone")])
+        self.assertEqual(ctx.results[0]["detail"], "safe to remove: its tip is already in the default branch")
+        self.assertEqual(ctx.results[0]["fix"], "agent-wt prune, then agent-wt prune --apply")
+        self.assertEqual(ctx.results[1]["detail"],
+                         "needs a look: 1 file(s) flagged assume-unchanged or skip-worktree (Gemfile.lock)")
+        self.assertEqual(ctx.results[1]["fix"], "agent-wt prune")
+        self.assertFalse(any("done" in r["fix"] for r in ctx.results))
+
+    def test_worktrees_is_ok_when_prune_keeps_everything_and_passes_offline_on(self):
+        kit = self.repo("kit")
+        calls = self.fake_agent_wt(kit, prune=[{"path": "/w/a", "verdict": "keep", "reason": "x"},
+                                               {"path": "/w/b", "verdict": "keep", "reason": "y"}])
+        ctx = self.run_check("worktrees", offline=True)
+        self.assertEqual(calls(), [["prune", "--json", "--offline"]])
+        self.assertEqual([(r["status"], r["detail"]) for r in ctx.results],
+                         [("ok", "2 checkouts, none safe to remove or needing a look")])
+        self.fake_agent_wt(kit, prune=[])
+        self.assertEqual(self.statuses(self.run_check("worktrees"), "worktrees"), [("ok", "worktrees")])
+
+    def test_worktrees_falls_back_to_status_with_a_warn_when_prune_cannot_answer(self):
+        kit = self.repo("kit")
+        now = int(time.time())
+        status = [{"path": "/w/merged", "branch": "wt/b", "sessions": [], "merged": True, "last_commit": now}]
+        for prune, why in [(None, "exit 1: Unknown command: prune --json"),
+                           ("Traceback (most recent call last)", "output is not JSON: Traceback (most recent call last)"),
+                           ({"rows": []}, "output is not a list of rows"),
+                           ([{"verdict": "keep"}], "a row has no path"),
+                           ([{"path": "/w/a", "verdict": "maybe"}], "unknown verdict 'maybe' for /w/a")]:
+            with self.subTest(why=why):
+                calls = self.fake_agent_wt(kit, prune=prune, status=status)
+                (kit / "calls.jsonl").unlink(missing_ok=True)
+                ctx = self.run_check("worktrees")
+                self.assertEqual(calls(), [["prune", "--json"], ["status", "--json"]])
+                self.assertEqual(self.statuses(ctx, "worktrees"), [("warn", "agent-wt prune --json"), ("warn", "/w/merged")])
+                self.assertEqual(ctx.results[0]["detail"], f"can't read its report ({why}), so these rows come from agent-wt status")
+                self.assertEqual(ctx.results[1]["fix"], "agent-wt done /w/merged")
+
+    def test_worktrees_by_status_warns_on_merged_or_old_ones_with_no_session(self):
         kit = self.repo("kit")
         now = int(time.time())
         rows = [{"path": "/w/live", "branch": "wt/a", "sessions": ["t1"], "merged": True, "last_commit": now},
@@ -311,14 +379,17 @@ class CommandChecks(Base):
                 {"path": "/w/detached", "repo": "/r", "branch": None, "sessions": [], "merged": True, "last_commit": now}]
         write(kit / "tools/worktrees/agent-wt",
               f"import sys, json\nassert sys.argv[1:] == ['status', '--json', '--offline'], sys.argv\nprint(json.dumps({rows!r}))\n")
-        ctx = self.run_check("worktrees", offline=True)
+        ctx = self.ctx(offline=True)
+        self.kd.check_worktrees_by_status(ctx, kit)
         self.assertEqual(self.statuses(ctx, "worktrees"), [("warn", "/w/merged"), ("warn", "/w/old"), ("warn", "/w/detached")])
         self.assertEqual(ctx.results[0]["fix"], "agent-wt done /w/merged")
         self.assertEqual(ctx.results[1]["fix"], "check it, then agent-wt done /w/old --force")
         self.assertEqual(ctx.results[2]["fix"], "git -C /r worktree remove /w/detached")
         self.assertIn("last commit 30 days ago, uncommitted changes", ctx.results[1]["detail"])
         write(kit / "tools/worktrees/agent-wt", f"import json\nprint(json.dumps({rows[:1]!r}))\n")
-        self.assertEqual(self.statuses(self.run_check("worktrees"), "worktrees"), [("ok", "worktrees")])
+        ctx = self.ctx()
+        self.kd.check_worktrees_by_status(ctx, kit)
+        self.assertEqual(self.statuses(ctx, "worktrees"), [("ok", "worktrees")])
 
 
 class GitChecks(Base):

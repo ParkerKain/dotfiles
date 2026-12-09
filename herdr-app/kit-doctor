@@ -22,7 +22,7 @@ Checks (fail means drift that changes what agents do, warn means cleanup):
   modes          warn  nothing under the prep and voice stores is group or world readable
   feedback       warn  every edited draft has a classified event
   mod-links      fail  herdr-app/link.py --check finds nothing to change
-  worktrees      warn  no worktree without a live session is merged or older than 14 days
+  worktrees      warn  no checkout that agent-wt prune marks safe to remove or needing a look
   checkouts      fail on another branch, warn when ahead of, behind or diverged from origin
   tracking-refs  warn  no remote-tracking ref whose branch origin deleted
   jobs-missed    warn  every scheduled job slot in 7 days started within 20 minutes and none was skipped (job missed)
@@ -441,10 +441,53 @@ def check_mod_links(ctx):
         ctx.bad("mod-links", "herdr-app/link.py --check", short(changes, 3), f"cd {dotfiles} && python3 herdr-app/link.py")
 
 
+PRUNE_SAFE, PRUNE_LOOK, PRUNE_KEEP = "safe to remove", "needs a look", "keep"  # agent-wt prune's verdicts
+
+
+def prune_report(kit, offline):
+    """agent-wt prune --json's rows, or (None, why) when prune is missing or its output can't be read."""
+    args = [sys.executable, str(kit / "tools/worktrees/agent-wt"), "prune", "--json"] + (["--offline"] if offline else [])
+    code, out = run(args, timeout=300)
+    last = (out.strip().splitlines() or ["no output"])[-1]
+    if code != 0:
+        return None, f"exit {code}: {last}"
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return None, f"output is not JSON: {last}"
+    if not isinstance(rows, list):
+        return None, "output is not a list of rows"
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("path"), str):
+            return None, "a row has no path"
+        if r.get("verdict") not in (PRUNE_SAFE, PRUNE_LOOK, PRUNE_KEEP):
+            return None, f"unknown verdict {r.get('verdict')!r} for {r['path']}"
+    return rows, None
+
+
 def check_worktrees(ctx):
+    """Every checkout agent-wt prune marks safe to remove or needing a look, one warn each. Its verdicts
+    know about hidden edits, unique commits and open PRs, so kit-doctor never suggests a removal prune
+    would refuse. Falls back to the older status-based rule, with a warn, when prune can't answer."""
     kit = ctx.repo("kit")
     if not kit:
         return
+    rows, why = prune_report(kit, ctx.offline)
+    if rows is None:
+        ctx.bad("worktrees", "agent-wt prune --json", f"can't read its report ({why}), so these rows come from "
+                "agent-wt status", "run agent-wt prune to see why, and pull the kit if it has no prune command")
+        check_worktrees_by_status(ctx, kit)
+        return
+    order = {PRUNE_SAFE: 0, PRUNE_LOOK: 1}
+    flagged = sorted((r for r in rows if r["verdict"] in order), key=lambda r: (order[r["verdict"]], r["path"]))
+    for r in flagged:
+        fix = "agent-wt prune, then agent-wt prune --apply" if r["verdict"] == PRUNE_SAFE else "agent-wt prune"
+        ctx.bad("worktrees", r["path"].replace(str(ctx.home), "~", 1), f"{r['verdict']}: {r.get('reason') or 'no reason given'}", fix)
+    if not flagged:
+        ctx.add("worktrees", "ok", "worktrees", f"{len(rows)} checkouts, none safe to remove or needing a look")
+
+
+def check_worktrees_by_status(ctx, kit):
     args = [sys.executable, str(kit / "tools/worktrees/agent-wt"), "status", "--json"] + (["--offline"] if ctx.offline else [])
     code, out = run(args, timeout=300)
     try:

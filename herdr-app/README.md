@@ -64,13 +64,13 @@ Run `job --help` for every command.
 
 ## kit-doctor
 
-`kit-doctor` is one read-only check of the agent setup on this machine. It runs each repo's test entry point (`scripts/test` in the kit, `herdr-app/test/run` here), then checks for drift: installed plugin copies against their source, the kit's links (`scripts/links.txt`), the programs hooks run, skill frontmatter and the paths skills and job prompts name, vendored copies of `lib/` files, `link.py --check`, the prep and voice store modes, unclassified voice edits, stale worktrees, and each checkout against origin. It also reads the job records: missed, late and skipped slots and lost completion lines (`job missed`), launchd's clock offset, job sessions left done for more than 3 days, and each hook's failure rate, gaps and last check in `hooks.jsonl`. Once `weekly-maintenance-review` is installed, it warns when that job's newest note in the vault is more than 8 days old. The list of checks, with which fail and which only warn, is at the top of the script.
+`kit-doctor` is one read-only check of the agent setup on this machine. It runs each repo's test entry point (`scripts/test` in the kit, `herdr-app/test/run` here), then checks for drift: installed plugin copies against their source, the kit's links (`scripts/links.txt`), the programs hooks run, skill frontmatter and the paths skills and job prompts name, vendored copies of `lib/` files, `link.py --check`, the prep and voice store modes, unclassified voice edits, the checkouts `agent-wt prune` marks safe to remove or needing a look (its verdicts, so kit-doctor never suggests a removal prune would refuse), and each checkout against origin. It also reads the job records: missed, late and skipped slots and lost completion lines (`job missed`), launchd's clock offset, job sessions left done for more than 3 days, and each hook's failure rate, gaps and last check in `hooks.jsonl`. Once `weekly-maintenance-review` is installed, it warns when that job's newest note in the vault is more than 8 days old. The list of checks, with which fail and which only warn, is at the top of the script.
 
 ```sh
 kit-doctor             # one line per check that isn't ok, with its fix, then "n ok, n warn, n fail"
 kit-doctor --json      # one object for the weekly maintenance job
-kit-doctor --offline   # no git ls-remote or prune --dry-run
-kit-doctor --no-tests  # drift checks only, under 5 seconds
+kit-doctor --offline   # no git ls-remote, prune --dry-run or origin fetches (agent-wt prune --offline)
+kit-doctor --no-tests  # drift checks only, about 25 seconds (10 with --offline), most of it agent-wt prune
 ```
 
 `[doctor]` in each machine manifest names the checkouts and the checks that apply, so Omarchy checks dotfiles and Parker Core while the Mac adds the kit. It exits 1 on any fail, and it never writes into a repo or changes the setup. Every fix is printed for you or an agent to run.
