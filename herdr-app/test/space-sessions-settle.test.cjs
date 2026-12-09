@@ -218,3 +218,47 @@ test('Cmd+Shift+S is a free global key bound to settle, with a palette entry', (
   assert.ok(palette.some(p => p.command === 'space-sessions.settle'));
   assert.ok(readFileSync(join(root, 'mods/space-sessions/main.js'), 'utf8').includes('command === "settle"'));
 });
+
+function rendered({cores, agents, tabs}) {
+  const ids = [], el = () => element([], ids);
+  const context = {View: class {}, div: el, h_flex: el, v_flex: el, svg: el, image: el,
+    checking: () => false, focused: () => ({pane: 'none'}), layout: () => ({id: 'root', children: []}), panes: () => [],
+    run() {}, props: () => ({showcase: true}), shared: () => ({spaces: ['s'], hidden_tabs: []}), setShared() {}, terminals: () => cores, agents: () => agents,
+    spaces: () => [{id: 's', name: 'S', active: true, tabs}], hc: async () => ({code: 0}), exec: async () => ({stdout: '{}', code: 1}),
+    home: () => '/nowhere', setAgentOrder() {}, notify() {}, nextCommand: () => new Promise(() => {}), openOverlay() {},
+    localStorage: {getItem: () => null, setItem() {}}};
+  loadMod(root, 'space-sessions', context);
+  const mod = new context.Mod();
+  mod.init({}, {focus_handle: () => ({focus() {}, is_focused: () => true}), spawn() {}, notify() {}, timer: {every() {}}});
+  mod.guardShowcase = () => {};
+  return {mod, ids, render: () => { ids.length = 0; mod.renderSpaces({}); return ids; }};
+}
+
+test('a settled tab folds into a closed Settled group at the bottom of its space', () => {
+  const tabs = [{id: 'a', name: 'A', active: true}, {id: 'b', name: 'B'}, {id: 'c', name: 'C'}, {id: 'd', name: 'D'}];
+  const agents = [{address: 'xa', tab: 'a', pane: 'pa', space: 's', status: 'idle'}, {address: 'xb', tab: 'b', pane: 'pb', space: 's', status: 'idle'},
+    {address: 'xc', tab: 'c', pane: 'pc', space: 's', status: 'working'}, {address: 'xd', tab: 'd', pane: 'pd', space: 's', status: 'done'}];
+  const cores = [{address: 'xa', turn: 2, labels: {settled: '1:2'}}, {address: 'xb', turn: 2}, {address: 'xc', turn: 2, labels: {settled: '1:2'}},
+    {address: 'xd', turn: 3, labels: {settled: '1:2'}}];
+  const {mod, render} = rendered({cores, agents, tabs});
+  let ids = render();
+  // Only A stays settled: C is working and D finished a turn since.
+  assert.ok(ids.includes('settled-s'));
+  assert.ok(!ids.includes('session-a'));
+  for (const id of ['b', 'c', 'd']) assert.ok(ids.includes('session-' + id), id);
+  assert.ok(ids.indexOf('settled-s') > ids.indexOf('session-d'));
+  mod.startHints(); render();
+  assert.deepEqual([...mod.hintMap.map(([, t]) => t.id)], ['b', 'c', 'd']);
+  mod.endHints(false);
+  mod.openSettled.add('s');
+  ids = render();
+  assert.ok(ids.includes('session-a') && ids.includes('settled-tabs-s'));
+  mod.startHints(); render();
+  // Letters follow the screen: the open Settled group's tabs come last.
+  assert.deepEqual([...mod.hintMap.map(([, t]) => t.id)], ['b', 'c', 'd', 'a']);
+});
+
+test('with nothing settled there is no Settled row', () => {
+  const {render} = rendered({tabs: [{id: 'a', name: 'A'}], agents: [{address: 'xa', tab: 'a', pane: 'pa', space: 's', status: 'idle'}], cores: [{address: 'xa', turn: 1}]});
+  assert.ok(!render().includes('settled-s'));
+});

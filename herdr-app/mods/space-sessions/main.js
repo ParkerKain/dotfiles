@@ -21,7 +21,7 @@ import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } fro
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
 import { nextWaiting, isDelegatedChild } from "./waiting.js";
-import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, isWaiting, SETTLED } from "./settle.js";
+import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, SETTLED } from "./settle.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -82,6 +82,8 @@ export default class SpaceSessions extends View {
     // Task titles by key, from ops-tasks. Failures keep the last good read; none at all shows no lines.
     this.tasks = [];
     this.picking = false;
+    // Spaces whose Settled group is open. Closed by default, and not kept across restarts.
+    this.openSettled = new Set();
     // The guard also runs on a timer, since a hidden sidebar (Cmd+B) isn't rendered.
     if (!this.sample && showcase()) cx.timer.every(400, () => this.guardShowcase());
     if (!this.sample && !showcase()) {
@@ -382,8 +384,17 @@ export default class SpaceSessions extends View {
       if (this.handle.is_focused()) this.hadFocus = true;
       else if (this.hadFocus) this.endHints(false);
     } else this.hadFocus = false;
+    // Top-level tabs whose agents are all settled (or quiet) fold into their space's Settled group.
+    // Pick mode shows every tab, so it can show or hide any of them.
+    const settledTabs = new Set(this.picking ? [] : all.flatMap(space => (space.tabs ?? []).filter(tab => {
+      if (ownersOf.get(space.id)?.has(tab.id)) return false;
+      const own = allAgents.filter(a => a.tab === tab.id);
+      return tabSettled(own.map(a => states.get(a.address)), own.map(a => a.status));
+    }).map(tab => tab.id)));
+    const folded = (space, tab) => settledTabs.has(tab.id) && !this.openSettled.has(space.id);
     const targets = shown.flatMap(space => this.collapsed.has(space.id) ? [{kind:"space", id:space.id}]
-      : (space.tabs ?? []).map(tab => ({kind:"tab", id:tab.id})));
+      : (space.tabs ?? []).filter(tab => !folded(space, tab) && !folded(space, { id: ownersOf.get(space.id)?.get(tab.id) }))
+        .sort((x, y) => settledTabs.has(x.id) - settledTabs.has(y.id)).map(tab => ({kind:"tab", id:tab.id})));
     const names = labels(targets.length);
     this.hintMap = targets.map((target, i) => [names[i], target]);
     const labelFor = (kind, id) => this.hinting ? this.hintMap.find(([, x]) => x.kind === kind && x.id === id)?.[0] : null;
@@ -415,7 +426,9 @@ export default class SpaceSessions extends View {
         .when(!p, el => el.child(div().px(5).py(1).rounded(4).text_size(10).text_color(t.dim).child(String(count))));
       const owners = ownersOf.get(space.id);
       const childTabs = id => (space.tabs ?? []).filter(x => owners.get(x.id) === id);
-      const topTabs = (space.tabs ?? []).filter(x => !owners.has(x.id));
+      const allTop = (space.tabs ?? []).filter(x => !owners.has(x.id));
+      const topTabs = allTop.filter(x => !settledTabs.has(x.id));
+      const settledTop = allTop.filter(x => settledTabs.has(x.id));
       const renderTab = (tab, index, depth) => {
         const selected = space.active && tab.active;
         const tabAgents = allAgents.filter(a => a.tab === tab.id);
@@ -454,6 +467,17 @@ export default class SpaceSessions extends View {
           .when(depth === 0 && index < topTabs.length - 1 && !selected, el => el.child(div().h(1).ml(28).mr(8).bg(tint(t.foreground,"1b"))));
       };
       const sessions = topTabs.map((tab, index) => renderTab(tab, index, 0));
+      // The Settled group: one quiet row at the bottom of the space, open on click.
+      if (settledTop.length) {
+        const open = this.openSettled.has(space.id);
+        sessions.push(h_flex().id(`settled-${space.id}`).gap(5).items_center().px(8).py(3).cursor_pointer()
+          .text_size(10.5).text_color(t.dim).hover(s => s.text_color(t.foreground))
+          .tooltip(`${open ? "Hide" : "Show"} settled sessions`)
+          .on_click((_e, cx) => { if (open) this.openSettled.delete(space.id); else this.openSettled.add(space.id); cx.notify(); })
+          .child(div().w(10).flex_none().child(open ? "▾" : "▸"))
+          .child(div().flex_1().min_w(0).truncate().child(`Settled · ${settledTop.length}`)));
+        if (open) sessions.push(v_flex().id(`settled-tabs-${space.id}`).opacity(0.6).children(settledTop.map((tab, index) => renderTab(tab, index + topTabs.length, 1))));
+      }
       return v_flex().id(`space-${space.id}`).gap(0).mx(7).my(3).px(4).py(3).rounded(8).opacity(spaceShown ? 1 : 0.55)
         .border_1().border_color(space.active ? t.input : t.border).bg(tint(t.surface,"20"))
         .child(heading)
