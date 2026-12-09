@@ -431,3 +431,13 @@ test('Cmd+] skips tabs folded in a closed Settled group, and they go last in age
   mod.stepAgent(1); mod.stepAgent(1); mod.stepAgent(1);
   assert.deepEqual(went, ['py', 'ps', 'px']);
 });
+
+test('a seen delegated child draws no ring, while its done and blocked still show', () => {
+  const {mod} = sidebar({});
+  const agents = [{address: 'c', status: 'idle'}, {address: 'd', status: 'done'}, {address: 'o', status: 'idle'}];
+  const list = [{address: 'c', turn: 2, parent: 'p'}, {address: 'd', turn: 2, labels: {'herdr-delegate': '1'}}, {address: 'o', turn: 2}];
+  const states = mod.waitStates(agents, list);
+  assert.equal(states.get('c'), null);
+  assert.equal(states.get('d'), 'done');
+  assert.equal(states.get('o'), 'idle');
+});

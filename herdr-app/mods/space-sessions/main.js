@@ -254,7 +254,12 @@ export default class SpaceSessions extends View {
   // Waiting states for every agent, read once per render or command: address -> settle.js state.
   waitStates(agents, list) {
     const now = Date.now(), cores = new Map(list.map(c => [c.address, c])), kidsOf = kidStatuses(list);
-    return new Map(agents.map(a => [a.address, waitState(a, cores.get(a.address), now, kidsOf(a.address))]));
+    // A delegated child's owner relays what it needs, and settle acts on the owner, so a seen
+    // child draws no ring that settle couldn't clear. Its blocked and done still show.
+    return new Map(agents.map(a => {
+      const core = cores.get(a.address), state = waitState(a, core, now, kidsOf(a.address));
+      return [a.address, state === "idle" && isDelegatedChild(core) ? null : state];
+    }));
   }
   // The agent in view: the focused pane's, or for a delegated child in view, its top-level parent.
   agentInView(list) {
