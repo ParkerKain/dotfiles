@@ -92,10 +92,17 @@ export function snoozePresets(now) {
   ].filter(p => p.at > now);
 }
 
-// A tab folds into its space's Settled group when one of its agents is settled and none of them
-// works or waits. `states` are its agents' waitState values; `statuses` their agents() statuses.
+// A tab folds into its space's Settled group when one of its agents is settled or snoozed and
+// none of them works or waits. `states` are its agents' waitState values; `statuses` their
+// agents() statuses.
 export function tabSettled(states, statuses = []) {
-  return states.includes(SETTLED) && !states.some(isWaiting) && !statuses.includes("working");
+  return states.some(s => s === SETTLED || s === "snoozed") && !states.some(isWaiting) && !statuses.includes("working");
+}
+
+// The snoozed label for a preset id at `now`, or null when that time has passed.
+export function snoozeLabel(id, now) {
+  const preset = snoozePresets(now).find(p => p.id === id);
+  return preset ? [SNOOZED, String(preset.at)] : null;
 }
 
 // The one dot a row shows for its agents: needing you, then unread news, then work, then a

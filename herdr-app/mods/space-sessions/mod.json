@@ -4,6 +4,10 @@
   "focusable": true,
   "palette": [
     { "title": "Settle agent", "command": "space-sessions.settle", "words": "agent settle unsettle handled done read dismiss waiting" },
+    { "title": "Snooze agent: In 1 hour", "command": "space-sessions.snooze-hour", "words": "agent snooze later hide remind waiting" },
+    { "title": "Snooze agent: This evening", "command": "space-sessions.snooze-evening", "words": "agent snooze later hide remind waiting tonight 6pm" },
+    { "title": "Snooze agent: Tomorrow 9am", "command": "space-sessions.snooze-tomorrow", "words": "agent snooze later hide remind waiting morning" },
+    { "title": "Wake snoozed agent", "command": "space-sessions.snooze-wake", "words": "agent snooze wake unsnooze back now" },
     { "title": "Next waiting agent", "command": "space-sessions.next-waiting", "words": "agent waiting blocked done next needs you jump" },
     { "title": "Showcase: choose what shows", "command": "space-sessions.demo-pick", "group": "Demo", "words": "demo showcase hide spaces tabs sidebar pick" }
   ]

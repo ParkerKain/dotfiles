@@ -9,7 +9,7 @@ const root = join(__dirname, '..');
 
 const load = file => readFileSync(join(root, 'mods/space-sessions', file), 'utf8').replace(/^export /gm, '');
 const ctx = {};
-vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
+vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor,snoozeLabel};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
 const {waitState, waitingRule, kidStatuses, settledTurn, settleLabel, unreadLabel, snoozePresets, tabSettled, isWaiting, waitingAgents, nextWaiting} = ctx.s;
 const NOW = 1_700_000_000_000;
 const a = (status, address = 'x') => ({address, status});
@@ -136,7 +136,8 @@ test('a tab folds into Settled only when nothing in it works or waits', () => {
   assert.equal(tabSettled(['settled', 'done']), false);
   assert.equal(tabSettled(['settled', null], ['idle', 'working']), false);
   assert.equal(tabSettled([null]), false);
-  assert.equal(tabSettled(['snoozed']), false);
+  assert.equal(tabSettled(['snoozed']), true);
+  assert.equal(tabSettled(['snoozed', 'idle']), false);
 });
 
 test('a row shows one dot: blocked, done, unread, working, then seen', () => {
@@ -261,4 +262,39 @@ test('a settled tab folds into a closed Settled group at the bottom of its space
 test('with nothing settled there is no Settled row', () => {
   const {render} = rendered({tabs: [{id: 'a', name: 'A'}], agents: [{address: 'xa', tab: 'a', pane: 'pa', space: 's', status: 'idle'}], cores: [{address: 'xa', turn: 1}]});
   assert.ok(!render().includes('settled-s'));
+});
+
+test('a snooze preset writes its wake time, and one that passed writes nothing', () => {
+  const {snoozeLabel} = ctx.s2;
+  const morning = new Date(2026, 11, 9, 7, 30).getTime();
+  assert.deepEqual([...snoozeLabel('hour', morning)], ['snoozed', String(morning + 3600000)]);
+  assert.deepEqual([...snoozeLabel('tomorrow', morning)], ['snoozed', String(new Date(2026, 11, 10, 9).getTime())]);
+  assert.equal(snoozeLabel('evening', new Date(2026, 11, 9, 19).getTime()), null);
+  assert.equal(snoozeLabel('nonsense', morning), null);
+});
+
+test('the snooze commands label the agent in view, wake it, and refuse a past time', async () => {
+  const agents = [{address: 'm', pane: 'pm', status: 'done'}];
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents, cores: [{address: 'm', turn: 2}]});
+  mod.snoozeInView('hour'); await tick();
+  assert.equal(labelled.length, 1);
+  assert.match(labelled[0], /^label m snoozed=\d{13}$/);
+  assert.ok(Math.abs(Number(labelled[0].split('=')[1]) - Date.now() - 3600000) < 5000);
+  assert.deepEqual(notes, ['Snoozed']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents, cores: [{address: 'm', turn: 2, labels: {snoozed: String(Date.now() + 9e6)}}]}));
+  mod.snoozeInView('wake'); await tick();
+  assert.deepEqual(labelled, ['label m snoozed=']);
+  assert.deepEqual(notes, ['Woken']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'blocked'}], cores: [{address: 'm', turn: 2}]}));
+  mod.snoozeInView('hour'); await tick();
+  assert.deepEqual(labelled, []); assert.deepEqual(notes, ['It needs you now']);
+});
+
+test('every snooze command has a palette entry and a handler', () => {
+  const palette = JSON.parse(readFileSync(join(root, 'mods/space-sessions/mod.json'))).palette;
+  const main = readFileSync(join(root, 'mods/space-sessions/main.js'), 'utf8');
+  for (const id of ['hour', 'evening', 'tomorrow', 'wake']) {
+    assert.ok(palette.some(p => p.command === `space-sessions.snooze-${id}`), id);
+  }
+  assert.ok(main.includes('startsWith("snooze-")'));
 });

@@ -21,7 +21,7 @@ import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } fro
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
 import { nextWaiting, isDelegatedChild } from "./waiting.js";
-import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, SETTLED } from "./settle.js";
+import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, SETTLED, SNOOZED } from "./settle.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -65,6 +65,7 @@ export default class SpaceSessions extends View {
         if (command === "prev-agent") this.stepAgent(-1);
         if (command === "next-waiting") this.nextWaitingAgent();
         if (command === "settle") this.settleInView();
+        if (command?.startsWith("snooze-")) this.snoozeInView(command.slice("snooze-".length));
         if (command === "demo-pick") this.togglePicking();
         cx.notify();
       }
@@ -86,6 +87,8 @@ export default class SpaceSessions extends View {
     this.openSettled = new Set();
     // The guard also runs on a timer, since a hidden sidebar (Cmd+B) isn't rendered.
     if (!this.sample && showcase()) cx.timer.every(400, () => this.guardShowcase());
+    // A snooze ends on the clock, with no event, so redraw once a minute to bring it back.
+    if (!this.sample) cx.timer.every(60 * 1000, cx => cx.notify());
     if (!this.sample && !showcase()) {
       this.loadTasks(cx);
       cx.timer.every(TASK_EVERY, cx => this.loadTasks(cx));
@@ -259,6 +262,21 @@ export default class SpaceSessions extends View {
     const list = terminals(), agent = this.agentInView(list);
     if (!agent) { this.say("No agent in view"); return; }
     this.settle(agent, list);
+  }
+  // Palette "Snooze agent: ...": hide the agent in view until a preset time (settle.js), or
+  // "wake" to clear a snooze. A blocked agent needs you now, so it can't be snoozed.
+  snoozeInView(id) {
+    if (this.sample) return;
+    const list = terminals(), agent = this.agentInView(list);
+    if (!agent) { this.say("No agent in view"); return; }
+    if (id === "wake") {
+      this.writeLabel(agent.address, SNOOZED, "").then(ok => { if (ok) this.say("Woken"); });
+      return;
+    }
+    if (this.waitStates([agent], list).get(agent.address) === "blocked") { this.say("It needs you now"); return; }
+    const label = snoozeLabel(id, Date.now());
+    if (!label) { this.say("That time has passed"); return; }
+    this.writeLabel(agent.address, ...label).then(ok => { if (ok) this.say("Snoozed"); });
   }
   settle(agent, list = terminals()) {
     const state = this.waitStates([agent], list).get(agent.address);
