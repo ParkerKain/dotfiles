@@ -623,6 +623,7 @@ esac
         data = json.loads(self.job("status", env=self.stale(now)).stdout)
         row, = data["jobs"]
         self.assertEqual(data["clock_offset"]["seconds"], 3600)
+        self.assertIn("restart the Mac", data["clock"])  # a measured offset keeps the warning
         self.assertEqual(row["next"] - row["next_scheduled"], 3600)
         self.assertGreater(row["next"], now)
         self.assertIn(time.strftime("%H:%M", time.localtime(row["next_scheduled"])), times)
@@ -659,11 +660,41 @@ esac
         report = json.loads(self.job("missed", "--json", env=env).stdout)
         self.assertIsNone(report["clock"])
         self.assertIsNone(report["offset"])
-        self.assertEqual([i for i in report["items"] if i["slot"] in fired], [])
+        self.assertEqual([i for i in report["items"] if i.get("slot") in fired], [])
         text = self.job("missed", env=env).stdout
         self.assertNotIn("restart the Mac", text)
         self.assertNotIn("offset:", text)
         self.assertNotIn("restart the Mac", self.job("list", env=env).stderr)
+        # Fires that ran hours late after a sleep don't bring the warning back, though they move the median.
+        woke = [{"job": "brief", "session": f"w-{i}", "address": "t1", "ts": fired[0] + 3 * 3600 + i, "via": "schedule"}
+                for i in range(5)]
+        self.write_runs(runs[:2] + woke)
+        data = json.loads(self.job("status", env=env).stdout)
+        self.assertIsNone(data["clock"])
+        self.assertIsNone(data["clock_offset"])
+
+    def test_runs_started_by_hand_do_not_clear_the_clock_warning(self):
+        # A run from the panel or `job run` near a slot says nothing about the zone launchd is on.
+        times = ["04:00", "16:00"]
+        self.installed_daily("brief", times)
+        now = int(time.time())
+        boot = now - 3 * 86400
+        env = {"JOB_BOOT_TIME": f"{{ sec = {boot}, usec = 0 }}", "JOB_ZONE_CHANGED": str(boot + 94)}
+        fired = sorted(s for s in self.slots(times, 3, now) if boot + 94 < s < now - 60)
+        self.assertGreaterEqual(len(fired), 2)
+        self.write_runs([{"job": "brief", "session": f"b-{s}", "address": "t1", "ts": s + 5} for s in fired])
+        self.assertIn("restart the Mac", json.loads(self.job("status", env=env).stdout)["clock"])
+
+    def test_the_cleared_clock_warning_stays_cleared_after_a_quiet_week(self):
+        times = ["04:00", "16:00"]
+        self.installed_daily("brief", times)
+        now = int(time.time())
+        boot = now - 12 * 86400
+        env = {"JOB_BOOT_TIME": f"{{ sec = {boot}, usec = 0 }}", "JOB_ZONE_CHANGED": str(boot + 94)}
+        old = sorted(s for s in self.slots(times, 12, now) if boot + 94 < s < now - 8 * 86400)
+        self.assertGreaterEqual(len(old), 2)
+        self.write_runs([{"job": "brief", "session": f"b-{s}", "address": "t1", "ts": s + 5, "via": "schedule"} for s in old])
+        self.assertIsNone(json.loads(self.job("status", env=env).stdout)["clock"])
 
     def test_run_and_check_refuse_the_other_kind(self):
         self.weekly()

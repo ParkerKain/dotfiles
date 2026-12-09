@@ -1101,21 +1101,46 @@ def clock_offset(lines=None, items=None, now=None, days=7):
     return {"seconds": int(round(median / 900) * 900), "median": int(median), "samples": len(diffs), "since": changed}
 
 
-def on_time(offset):
-    """True when at least two fires since the zone file changed ran on the schedule's own clock.
-    macOS can rewrite /etc/localtime right after a restart (17:07:48 after a 17:06:14 boot on
-    2026-12-07), which zone_change reads as a change launchd missed. Fires that land on their
-    slots say launchd has the right zone, so there is nothing to restart for."""
-    return bool(offset) and offset["seconds"] == 0 and offset["samples"] >= 2
+ON_SLOT = 450  # seconds: half of the 15 minutes time zones move in
+
+
+def on_time(lines=None, items=None):
+    """True when at least two launchd fires since the zone file changed started within ON_SLOT of
+    a slot. macOS can rewrite /etc/localtime right after a restart (17:07:48 after a 17:06:14 boot
+    on 2026-12-07), which zone_change reads as a change launchd missed. A stale zone puts every
+    fire at least 15 minutes off its slot, so two fires on their slots say launchd has the right
+    zone and there is nothing to restart for. Only fires launchd made (via: schedule) count, since
+    a run started by hand near a slot says nothing about launchd's clock. Fires that ran late
+    after a sleep don't count against it, and every line since the change is read, so the answer
+    doesn't lapse after a quiet week."""
+    changed = zone_change()
+    if changed is None:
+        return False
+    lines = run_lines() if lines is None else lines
+    scheds = {i["name"]: i["schedule"] for i in (all_items() if items is None else items)
+              if i.get("kind") == "job" and i.get("schedule") and "error" not in i}
+    hits = 0
+    for r in lines:
+        if r.get("via") != "schedule" or r["ts"] < changed or r["job"] not in scheds:
+            continue
+        if not (is_start(r) or r.get("skipped")):
+            continue
+        slot = nearest_slot(scheds[r["job"]], r["ts"])
+        if slot is not None and slot >= changed and abs(r["ts"] - slot) <= ON_SLOT:
+            hits += 1
+    return hits >= 2
 
 
 def clock_state(lines=None, items=None, now=None):
     """(stale_clock warning, clock_offset) for everything that reports the clock: both None when the
-    zone never changed, or once the fires since it changed are on time."""
-    offset = clock_offset(lines, items, now)
-    if on_time(offset):
+    zone never changed, or once launchd has fired on its slots since it changed (on_time)."""
+    if zone_change() is None:
         return None, None
-    return stale_clock(), offset
+    lines = run_lines() if lines is None else lines
+    items = all_items() if items is None else items
+    if on_time(lines, items):
+        return None, None
+    return stale_clock(), clock_offset(lines, items, now)
 
 
 def stamp(ts):
