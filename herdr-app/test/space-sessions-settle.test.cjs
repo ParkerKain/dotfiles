@@ -468,3 +468,15 @@ test('the fold is worked out fresh each time, with no render, and reaches tabs o
   agents[1].status = 'blocked';
   assert.deepEqual([...mod.orderedAgents().folds.folded], []);
 });
+
+test('mark unread on a done agent hidden by a settle, with or without a snooze, brings it back', async () => {
+  for (const [labels, writes] of [[{settled: '1:3'}, ['label m settled=']], [{settled: '1:3', snoozed: String(Date.now() + 9e6)}, ['label m snoozed=', 'label m settled=']]]) {
+    const {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'done'}], cores: [{address: 'm', turn: 3, labels}]});
+    mod.markUnreadInView(); await tick();
+    assert.deepEqual(labelled, writes); assert.deepEqual(notes, ['Marked unread']);
+  }
+  // A done agent settled at an older turn is done again, and unread already.
+  const {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'done'}], cores: [{address: 'm', turn: 4, labels: {settled: '1:3'}}]});
+  mod.markUnreadInView(); await tick();
+  assert.deepEqual(labelled, []); assert.deepEqual(notes, ["It's unread already"]);
+});

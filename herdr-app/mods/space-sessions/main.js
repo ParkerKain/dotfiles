@@ -342,10 +342,11 @@ export default class SpaceSessions extends View {
     if (state === UNREAD) { this.writeLabel(agent.address, UNREAD, "").then(ok => { if (ok) this.say("Marked read"); }); return; }
     if (agent.status === "working" || state === "blocked") { this.say(agent.status === "working" ? "Still working" : "It needs you now"); return; }
     const core = list.find(c => c.address === agent.address);
-    // A done agent is unread already, so only a snooze hiding it needs clearing.
+    // A done agent is unread already, so only a snooze or settle hiding it needs clearing.
     if (agent.status !== "idle") {
-      if (state === "snoozed") this.writeLabel(agent.address, SNOOZED, "").then(ok => { if (ok) this.say("Marked unread"); });
-      else this.say("It's unread already");
+      const hide = [...(state === "snoozed" ? [SNOOZED] : []), ...(settledTurn(core?.labels) !== null && state !== "done" ? [SETTLED] : [])];
+      if (!hide.length) { this.say("It's unread already"); return; }
+      Promise.all(hide.map(key => this.writeLabel(agent.address, key, ""))).then(([ok]) => { if (ok) this.say("Marked unread"); });
       return;
     }
     this.leftUnread.delete(agent.address);
