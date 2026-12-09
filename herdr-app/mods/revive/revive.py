@@ -184,12 +184,14 @@ def session_file_exists(kind, sid):
 
 
 def labeled_session(info, kind):
-    """(id, folder) the agent's hook recorded on this terminal, or (None, None).
+    """The session id the agent's hook recorded on this terminal, or None.
 
-    A label from the other agent, or one with no transcript on disk, is skipped so a
-    stale or foreign id falls back to prompt matching instead of a failed resume.
+    A label from the other agent, or one with no transcript on disk, is skipped. If both
+    labels verify and disagree (a hard kill during a nested run), neither is trusted, and
+    prompt matching decides as it did before the labels existed.
     """
     labels = info.get("labels") or {}
+    found = set()
     for key in SESSION_LABELS:
         try:
             data = json.loads(labels.get(key) or "")
@@ -197,9 +199,8 @@ def labeled_session(info, kind):
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
         if data.get("agent") == kind and session_file_exists(kind, sid):
-            folder = data.get("cwd")
-            return sid, folder if isinstance(folder, str) and os.path.isdir(folder) else None
-    return None, None
+            found.add(sid)
+    return found.pop() if len(found) == 1 else None
 
 
 def cmd_resume(t):
@@ -207,7 +208,7 @@ def cmd_resume(t):
     term = next((x for x in json.loads(hc("ls", "--all", "--json"))["terminals"] if x["address"] == t), {"address": t})
     screen = read_screen(t)
     kind = kind_of(term, info, screen)
-    sid, folder = labeled_session(info, kind) if kind in ("claude", "codex") else (None, None)
+    sid = labeled_session(info, kind) if kind in ("claude", "codex") else None
     if kind == "claude":
         sid = sid or claude_session(info, screen)
         out = {"argv": ["claude", "--resume", sid], "how": f"claude --resume {sid}"} if sid else \
@@ -218,8 +219,6 @@ def cmd_resume(t):
               {"argv": ["codex", "--no-daemon", "resume"], "how": "session not found: Codex's resume picker"}
     else:
         out = {"argv": None, "how": "a new shell"}
-    if folder:
-        out["cwd"] = folder  # the folder the conversation started in, where Claude keeps its transcript
     print(json.dumps(out))
 
 

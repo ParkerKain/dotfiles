@@ -104,7 +104,6 @@ class ReviveTests(unittest.TestCase):
                 labels = {key: json.dumps({"id": sid, "agent": kind, "cwd": home})}
                 plan = self.resume_plan(kind, labels, home)
                 self.assertEqual(plan["argv"][-1], sid)
-                self.assertEqual(plan["cwd"], home)
 
     def test_a_label_that_does_not_fit_falls_back_to_prompt_matching(self):
         sid = "5a8e8ac7-5817-4b66-ae50-d4074c5313d5"
@@ -121,16 +120,18 @@ class ReviveTests(unittest.TestCase):
                 with self.subTest(name):
                     plan = self.resume_plan("claude", labels, home)
                     self.assertEqual(plan["argv"], ["claude", "--resume", "matched-id"])
-                    self.assertNotIn("cwd", plan)
 
-    def test_a_missing_folder_keeps_the_terminals_folder(self):
-        sid = "5a8e8ac7-5817-4b66-ae50-d4074c5313d5"
+    def test_labels_that_disagree_fall_back_to_prompt_matching(self):
+        # A hard kill during a nested run leaves diagnose-session on the nested conversation.
+        a, b = "5a8e8ac7-5817-4b66-ae50-d4074c5313d5", "0d4b6a43-31a2-4b0d-9df4-1a1d1f8e7c11"
         with tempfile.TemporaryDirectory() as home:
-            self.transcript(home, "claude", sid)
-            labels = {"agent.session": json.dumps({"id": sid, "agent": "claude", "cwd": home + "/gone"})}
-            plan = self.resume_plan("claude", labels, home)
-            self.assertEqual(plan["argv"][-1], sid)
-            self.assertNotIn("cwd", plan)
+            self.transcript(home, "claude", a)
+            self.transcript(home, "claude", b)
+            same = {key: json.dumps({"id": a, "agent": "claude"}) for key in revive.SESSION_LABELS}
+            self.assertEqual(self.resume_plan("claude", same, home)["argv"][-1], a)
+            differ = {"agent.session": json.dumps({"id": a, "agent": "claude"}),
+                      "diagnose-session": json.dumps({"id": b, "agent": "claude"})}
+            self.assertEqual(self.resume_plan("claude", differ, home)["argv"][-1], "matched-id")
 
 
 if __name__ == "__main__":
