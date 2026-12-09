@@ -76,6 +76,62 @@ class ReviveTests(unittest.TestCase):
             expected = ["codex", "--no-daemon", "resume"] + ([sid] if sid else [])
             self.assertEqual(json.loads(output.getvalue())["argv"], expected)
 
+    def resume_plan(self, kind, labels, home, matched="matched-id"):
+        """cmd_resume for one finished terminal, with prompt matching stubbed to `matched`."""
+        argv = ["claude"] if kind == "claude" else ["codex", "--no-daemon"]
+        info = {"argv": wrapped(*argv), "cwd": "/term", "labels": labels}
+        terms = {"terminals": [{"address": "t1", "agent": kind}]}
+        with patch.object(revive, "HOME", home), patch.object(revive, "hc", side_effect=[json.dumps(info), json.dumps(terms)]), \
+                patch.object(revive, "read_screen", return_value=[]), \
+                patch.object(revive, "claude_session", return_value=matched), patch.object(revive, "codex_session", return_value=matched), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            revive.cmd_resume("t1")
+        return json.loads(output.getvalue())
+
+    def transcript(self, home, kind, sid):
+        if kind == "claude":
+            path = Path(home) / ".claude/projects/-work" / f"{sid}.jsonl"
+        else:
+            path = Path(home) / ".codex/sessions/2026/12/09" / f"rollout-2026-12-09T06-00-00-{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n")
+
+    def test_resume_uses_the_session_the_hook_recorded(self):
+        sid = "5a8e8ac7-5817-4b66-ae50-d4074c5313d5"
+        for kind, key in [("claude", "agent.session"), ("codex", "agent.session"), ("claude", "diagnose-session")]:
+            with self.subTest(kind=kind, key=key), tempfile.TemporaryDirectory() as home:
+                self.transcript(home, kind, sid)
+                labels = {key: json.dumps({"id": sid, "agent": kind, "cwd": home})}
+                plan = self.resume_plan(kind, labels, home)
+                self.assertEqual(plan["argv"][-1], sid)
+                self.assertEqual(plan["cwd"], home)
+
+    def test_a_label_that_does_not_fit_falls_back_to_prompt_matching(self):
+        sid = "5a8e8ac7-5817-4b66-ae50-d4074c5313d5"
+        with tempfile.TemporaryDirectory() as home:
+            self.transcript(home, "claude", sid)
+            cases = {
+                "other agent": {"agent.session": json.dumps({"id": sid, "agent": "codex", "cwd": home})},
+                "no transcript": {"agent.session": json.dumps({"id": "0d4b6a43-31a2-4b0d-9df4-1a1d1f8e7c11", "agent": "claude"})},
+                "not a uuid": {"agent.session": json.dumps({"id": "../../x", "agent": "claude"})},
+                "not json": {"agent.session": "{"},
+                "none": {},
+            }
+            for name, labels in cases.items():
+                with self.subTest(name):
+                    plan = self.resume_plan("claude", labels, home)
+                    self.assertEqual(plan["argv"], ["claude", "--resume", "matched-id"])
+                    self.assertNotIn("cwd", plan)
+
+    def test_a_missing_folder_keeps_the_terminals_folder(self):
+        sid = "5a8e8ac7-5817-4b66-ae50-d4074c5313d5"
+        with tempfile.TemporaryDirectory() as home:
+            self.transcript(home, "claude", sid)
+            labels = {"agent.session": json.dumps({"id": sid, "agent": "claude", "cwd": home + "/gone"})}
+            plan = self.resume_plan("claude", labels, home)
+            self.assertEqual(plan["argv"][-1], sid)
+            self.assertNotIn("cwd", plan)
+
 
 if __name__ == "__main__":
     unittest.main()

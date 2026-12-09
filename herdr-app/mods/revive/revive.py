@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -169,21 +170,56 @@ def codex_session(info):
     return best and best[1]
 
 
+# The kit's SessionStart hook (herdr-delegate record-session) writes the conversation id on the
+# terminal. agent.session outlives SessionEnd. diagnose-session survives only a hard kill.
+SESSION_LABELS = ("agent.session", "diagnose-session")
+
+
+def session_file_exists(kind, sid):
+    if kind == "claude":
+        pattern = os.path.join(HOME, ".claude", "projects", "*", sid + ".jsonl")
+    else:
+        pattern = os.path.join(HOME, ".codex", "sessions", "*", "*", "*", f"rollout-*-{sid}.jsonl")
+    return bool(glob.glob(pattern))
+
+
+def labeled_session(info, kind):
+    """(id, folder) the agent's hook recorded on this terminal, or (None, None).
+
+    A label from the other agent, or one with no transcript on disk, is skipped so a
+    stale or foreign id falls back to prompt matching instead of a failed resume.
+    """
+    labels = info.get("labels") or {}
+    for key in SESSION_LABELS:
+        try:
+            data = json.loads(labels.get(key) or "")
+            sid = str(uuid.UUID(data["id"]))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if data.get("agent") == kind and session_file_exists(kind, sid):
+            folder = data.get("cwd")
+            return sid, folder if isinstance(folder, str) and os.path.isdir(folder) else None
+    return None, None
+
+
 def cmd_resume(t):
     info = json.loads(hc("get", t, "--json"))
     term = next((x for x in json.loads(hc("ls", "--all", "--json"))["terminals"] if x["address"] == t), {"address": t})
     screen = read_screen(t)
     kind = kind_of(term, info, screen)
+    sid, folder = labeled_session(info, kind) if kind in ("claude", "codex") else (None, None)
     if kind == "claude":
-        sid = claude_session(info, screen)
+        sid = sid or claude_session(info, screen)
         out = {"argv": ["claude", "--resume", sid], "how": f"claude --resume {sid}"} if sid else \
               {"argv": ["claude", "--resume"], "how": "session not found: Claude's resume picker"}
     elif kind == "codex":
-        sid = codex_session(info)
+        sid = sid or codex_session(info)
         out = {"argv": ["codex", "--no-daemon", "resume", sid], "how": f"codex resume {sid}"} if sid else \
               {"argv": ["codex", "--no-daemon", "resume"], "how": "session not found: Codex's resume picker"}
     else:
         out = {"argv": None, "how": "a new shell"}
+    if folder:
+        out["cwd"] = folder  # the folder the conversation started in, where Claude keeps its transcript
     print(json.dumps(out))
 
 

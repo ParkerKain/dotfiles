@@ -1,7 +1,8 @@
 // revive: Cmd+Shift+R popup listing recently killed terminals (newest first) with the
 // last screen of the selected one. Enter brings it back in a new tab: Claude and Codex
 // sessions resume their conversation, shells reopen in their folder. revive.py does
-// the lookups (hc for the terminals, ~/.claude and ~/.codex for session ids).
+// the lookups (hc for the terminals, then the agent.session label the kit's SessionStart
+// hook writes, with prompt matching in ~/.claude and ~/.codex for older terminals).
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { appHome, closeOverlay, exec, hc, notify, props, run, settings, spaces, theme } from "herdr";
@@ -97,7 +98,7 @@ export default class Revive extends View {
           return;
         }
         const plan = JSON.parse(r.stdout);
-        const args = { name: tabName(row), folder: row.cwd, space: homeSpace(row) };
+        const args = { name: tabName(row), folder: plan.cwd || row.cwd, space: homeSpace(row) };
         if (plan.argv) args.argv = plan.argv;
         run("tab.new", args);
         await hc(["label", row.address, `revive.restored=${Date.now()}`]);
