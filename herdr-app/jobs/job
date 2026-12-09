@@ -91,6 +91,7 @@ LAUNCHD = Path(os.environ.get("JOB_LAUNCHD_DIR", HOME / "Library/LaunchAgents"))
 SYSTEMD = Path(os.environ.get("JOB_SYSTEMD_DIR", HOME / ".config/systemd/user"))
 # One second between polls of Herdr. Tests shorten it so waits don't sleep for real.
 POLL = float(os.environ.get("JOB_POLL_SECONDS", "1"))
+SCREEN_TIMEOUT = float(os.environ.get("JOB_SCREEN_TIMEOUT", "10"))  # seconds screen_text waits on hc read
 # How long a keep run waits out a blocked session (a permission or input prompt), in polls: 12 hours.
 KEEP_BLOCKED_POLLS = 12 * 3600
 # Tests and dry runs set this to "none" so nothing is loaded into the real scheduler.
@@ -422,13 +423,18 @@ def wait_for_start(addr, timeout=45):
 
 
 def screen_text(addr, limit=300):
-    """What a session's screen shows, as one short line, or None. Read when a run is slow to start,
-    because a startup prompt (folder trust, Codex's hook review) is on screen and says why. Never
-    raises: a run must not fail over its own diagnostics."""
+    """The bottom of a session's screen as one short line, or None. Read when a run is slow to start,
+    because a startup prompt (folder trust, Codex's hook review) is on screen and says why. The
+    bottom, because the agent's banner fills the top and the prompt sits under it. Never raises and
+    gives up after SCREEN_TIMEOUT: a run must not fail or hang over its own diagnostics."""
     try:
-        text = hc("read", addr, check=False).get("text")
-        lines = [" ".join(line.split()) for line in str(text or "").splitlines() if line.strip()]
-        return scrub(" | ".join(lines), limit) or None
+        out = subprocess.run(["hc", "read", "--json", addr], capture_output=True, text=True,
+                             env=clean_env(), timeout=SCREEN_TIMEOUT)
+        text = json.loads(out.stdout).get("text")
+        # Box rules and borders (U+2500 to U+259F) would fill the line, so they go, with lines that are only those.
+        lines = [" ".join(re.sub(r"[\u2500-\u259f]+", " ", line).split()) for line in str(text or "").splitlines()]
+        shown = scrub(" | ".join([line for line in lines if re.search(r"\w", line)][-12:]), 10 ** 6)
+        return ("…" + shown[-(limit - 1):] if len(shown) > limit else shown) or None
     except Exception:  # noqa: BLE001
         return None
 
@@ -542,14 +548,15 @@ def took(seconds):
 def ensure_outcome(outcome, status, turn, seconds, slow_screen=None):
     """The agent's outcome line, or one written for it when the session stopped without one
     (an `error` status, or a finished turn that never wrote the file). slow_screen is what the
-    screen showed when the start was slow, added to a written line because it is the likely cause."""
+    screen showed when the start was slow. A written line carries it only when the session stopped
+    in its first turn, where the slow start may be why. Later turns ended for some other reason."""
     text = outcome.read_text().strip() if outcome.exists() else ""
     if text:
         return text.splitlines()[0]
     kind = "error" if status in ("error", None) else "no outcome"
     turns = f", {turn} turn{'' if turn == 1 else 's'}" if turn is not None else ""
     line = f"{kind}: session ended with status {status or 'unknown'} after {took(seconds)}{turns}, no outcome reported"
-    if slow_screen:
+    if slow_screen and (turn or 0) <= 1:
         line += f"; the start was slow, with this on screen: {slow_screen}"
     outcome.write_text(line + "\n")
     return line
@@ -1122,18 +1129,20 @@ def clock_offset(lines=None, items=None, now=None, days=7):
     return {"seconds": int(round(median / 900) * 900), "median": int(median), "samples": len(diffs), "since": changed}
 
 
-ON_SLOT = 450  # seconds: half of the 15 minutes time zones move in
+ON_SLOT = 60  # seconds: launchd starts a job 5 or 6 seconds after its slot when the Mac is awake
 
 
 def on_time(lines=None, items=None):
     """True when at least two launchd fires since the zone file changed started within ON_SLOT of
     a slot. macOS can rewrite /etc/localtime right after a restart (17:07:48 after a 17:06:14 boot
-    on 2026-12-07), which zone_change reads as a change launchd missed. A stale zone puts every
-    fire at least 15 minutes off its slot, so two fires on their slots say launchd has the right
-    zone and there is nothing to restart for. Only fires launchd made (via: schedule) count, since
-    a run started by hand near a slot says nothing about launchd's clock. Fires that ran late
-    after a sleep don't count against it, and every line since the change is read, so the answer
-    doesn't lapse after a quiet week."""
+    on 2026-12-07), which zone_change reads as a change launchd missed. A stale zone puts a fire
+    at least 15 minutes off the slot it was meant for, so two fires on their slots say launchd has
+    the right zone and there is nothing to restart for. Only fires launchd made (via: schedule)
+    count, since a run started by hand near a slot says nothing about launchd's clock. Every line
+    since the change is read, so the answer doesn't lapse after a quiet week, and late fires after
+    a sleep can't undo it. Two ways it can still be wrong, both needing a coincidence twice: a
+    stale launchd catching up a slept-through slot within a minute of another slot, and a job
+    whose own slots are spaced by exactly the zone's shift."""
     changed = zone_change()
     if changed is None:
         return False
@@ -1245,7 +1254,7 @@ def skipped_during(since):
     """What a pause skipped from `since` on: job slots (from runs.jsonl) and hook checks per hook."""
     items = {i["name"]: i for i in all_items()}
     lines = run_lines()
-    shift = (clock_offset(lines, list(items.values())) or {}).get("seconds", 0)
+    shift = (clock_state(lines, list(items.values()))[1] or {}).get("seconds", 0)
     jobs = []
     for r in lines:
         if r.get("skipped") and r["ts"] >= since:
