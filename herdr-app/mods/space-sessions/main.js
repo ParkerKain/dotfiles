@@ -21,7 +21,7 @@ import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } fro
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
 import { nextWaiting, isDelegatedChild } from "./waiting.js";
-import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, SETTLED, SNOOZED } from "./settle.js";
+import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, unreadLabel, unreadToClear, SETTLED, SNOOZED, UNREAD } from "./settle.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -66,6 +66,7 @@ export default class SpaceSessions extends View {
         if (command === "next-waiting") this.nextWaitingAgent();
         if (command === "settle") this.settleInView();
         if (command?.startsWith("snooze-")) this.snoozeInView(command.slice("snooze-".length));
+        if (command === "mark-unread") this.markUnreadInView();
         if (command === "demo-pick") this.togglePicking();
         cx.notify();
       }
@@ -83,6 +84,8 @@ export default class SpaceSessions extends View {
     // Task titles by key, from ops-tasks. Failures keep the last good read; none at all shows no lines.
     this.tasks = [];
     this.picking = false;
+    // Unread marks you've left since they were set (settle.js unreadToClear), and ones being cleared.
+    this.leftUnread = new Set(); this.clearingUnread = new Set();
     // Spaces whose Settled group is open. Closed by default, and not kept across restarts.
     this.openSettled = new Set();
     // The guard also runs on a timer, since a hidden sidebar (Cmd+B) isn't rendered.
@@ -278,6 +281,38 @@ export default class SpaceSessions extends View {
     if (!label) { this.say("That time has passed"); return; }
     this.writeLabel(agent.address, ...label).then(ok => { if (ok) this.say("Snoozed"); });
   }
+  // Palette "Mark agent unread": draw the idle agent in view as waiting again, until you leave it
+  // and come back. On a marked agent it clears the mark. A done agent is unread already.
+  markUnreadInView() {
+    if (this.sample) return;
+    const list = terminals(), agent = this.agentInView(list);
+    if (!agent) { this.say("No agent in view"); return; }
+    const state = this.waitStates([agent], list).get(agent.address);
+    if (state === UNREAD) { this.writeLabel(agent.address, UNREAD, "").then(ok => { if (ok) this.say("Marked read"); }); return; }
+    if (agent.status !== "idle" || state === "blocked") {
+      this.say(agent.status === "working" ? "Still working" : state === "blocked" ? "It needs you now" : "It's unread already");
+      return;
+    }
+    this.leftUnread.delete(agent.address);
+    const core = list.find(c => c.address === agent.address);
+    // Unsettle it too, since a settled mark hides an unread one for the same turn.
+    const writes = [this.writeLabel(agent.address, ...unreadLabel(core))];
+    if (state === SETTLED) writes.push(this.writeLabel(agent.address, SETTLED, ""));
+    Promise.all(writes).then(([ok]) => { if (ok) this.say("Marked unread"); });
+  }
+  // Clears the unread marks you came back to. Runs each render, since focus changes redraw.
+  trackUnread(states, list) {
+    if (this.sample) return;
+    const marked = [...states].filter(([, s]) => s === UNREAD).map(([address]) => address);
+    const inView = this.agentInView(list)?.address ?? null;
+    const { clear, left } = unreadToClear(marked, inView, this.leftUnread);
+    this.leftUnread = left;
+    for (const address of clear) {
+      if (this.clearingUnread.has(address)) continue;
+      this.clearingUnread.add(address);
+      this.writeLabel(address, UNREAD, "").finally(() => this.clearingUnread.delete(address));
+    }
+  }
   settle(agent, list = terminals()) {
     const state = this.waitStates([agent], list).get(agent.address);
     if (agent.status === "working") { this.say("Still working"); return; }
@@ -394,6 +429,7 @@ export default class SpaceSessions extends View {
     // Sample agents have no terminals, so they keep Herdr's own status for their dots.
     const states = this.sample ? new Map(allAgents.map(a => [a.address, ["blocked", "done"].includes(a.status) ? a.status : null]))
       : this.waitStates(allAgents, list);
+    this.trackUnread(states, list);
     const shown = all.filter(s => !multi || !this.collapsedMachines.has(this.machineKey(s)));
     const grouped = true;
     // agent.select and other built-in navigation use the sidebar order too.

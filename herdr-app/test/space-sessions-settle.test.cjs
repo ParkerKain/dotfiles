@@ -9,7 +9,7 @@ const root = join(__dirname, '..');
 
 const load = file => readFileSync(join(root, 'mods/space-sessions', file), 'utf8').replace(/^export /gm, '');
 const ctx = {};
-vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor,snoozeLabel};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
+vm.runInNewContext(load('settle.js') + load('waiting.js') + '\nthis.s2={dotFor,snoozeLabel,unreadToClear};this.s={waitState,waitingRule,kidStatuses,settledTurn,settleLabel,unreadLabel,snoozePresets,tabSettled,isWaiting,waitingAgents,nextWaiting};', ctx);
 const {waitState, waitingRule, kidStatuses, settledTurn, settleLabel, unreadLabel, snoozePresets, tabSettled, isWaiting, waitingAgents, nextWaiting} = ctx.s;
 const NOW = 1_700_000_000_000;
 const a = (status, address = 'x') => ({address, status});
@@ -297,4 +297,54 @@ test('every snooze command has a palette entry and a handler', () => {
     assert.ok(palette.some(p => p.command === `space-sessions.snooze-${id}`), id);
   }
   assert.ok(main.includes('startsWith("snooze-")'));
+});
+
+test('an unread mark clears once you leave the agent and come back', () => {
+  const {unreadToClear} = ctx.s2;
+  let left = new Set();
+  // Marked while in view: nothing yet.
+  let r = unreadToClear(['m'], 'm', left); assert.deepEqual([...r.clear], []); left = r.left;
+  // Away: it counts as left, and stays marked.
+  r = unreadToClear(['m'], 'other', left); assert.deepEqual([...r.clear], []); left = r.left;
+  assert.ok(left.has('m'));
+  // Back: clear it.
+  r = unreadToClear(['m'], 'm', left); assert.deepEqual([...r.clear], ['m']);
+  // A mark that's gone drops out of left.
+  assert.equal(unreadToClear([], 'm', new Set(['m'])).left.size, 0);
+});
+
+test('Mark agent unread labels the idle agent in view, toggles off, and clears after leave and return', async () => {
+  let pane = 'pm';
+  const agents = [{address: 'm', pane: 'pm', status: 'idle', tab: 't'}, {address: 'o', pane: 'po', status: 'idle', tab: 't'}];
+  const cores = [{address: 'm', turn: 5, labels: {settled: '1:5'}}, {address: 'o', turn: 1}];
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents, cores});
+  mod.markUnreadInView(); await tick();
+  assert.deepEqual(labelled, ['label m unread=5', 'label m settled=']);
+  assert.deepEqual(notes, ['Marked unread']);
+  // Already marked: the command marks it read.
+  const marked = [{address: 'm', turn: 5, labels: {unread: '5'}}, {address: 'o', turn: 1}];
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents, cores: marked}));
+  mod.markUnreadInView(); await tick();
+  assert.deepEqual(labelled, ['label m unread=']); assert.deepEqual(notes, ['Marked read']);
+  // Working, done and blocked agents are refused.
+  for (const [status, say] of [['working', 'Still working'], ['done', "It's unread already"], ['blocked', 'It needs you now']]) {
+    ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status}], cores: [{address: 'm', turn: 2}]}));
+    mod.markUnreadInView(); await tick();
+    assert.deepEqual(labelled, [], status); assert.deepEqual(notes, [say]);
+  }
+});
+
+test('the sidebar clears an unread mark when focus leaves the agent and comes back', async () => {
+  const marked = [{address: 'm', turn: 5, labels: {unread: '5'}}, {address: 'o', turn: 1}];
+  const agents = [{address: 'm', pane: 'pm', status: 'idle'}, {address: 'o', pane: 'po', status: 'idle'}];
+  let pane = 'pm';
+  const {mod, labelled} = sidebar({focusedPane: 'pm', agents, cores: marked});
+  const states = () => mod.waitStates(agents, marked);
+  const focusedTo = p => { pane = p; mod.agentInView = () => agents.find(a => a.pane === pane); };
+  focusedTo('pm'); mod.trackUnread(states(), marked); await tick();
+  assert.deepEqual(labelled, []);
+  focusedTo('po'); mod.trackUnread(states(), marked); await tick();
+  assert.deepEqual(labelled, []);
+  focusedTo('pm'); mod.trackUnread(states(), marked); await tick();
+  assert.deepEqual(labelled, ['label m unread=']);
 });

@@ -116,3 +116,15 @@ export function dotFor(states, statuses = []) {
   if (states.includes("idle")) return "idle";
   return null;
 }
+
+// Mark unread ends once you leave the agent and come back to it. `marked` are the addresses with
+// a live unread mark, `inView` the agent in view, and `left` the marked ones you've left since
+// the mark. Returns the marks to clear now and the new `left`.
+export function unreadToClear(marked, inView, left) {
+  const clear = [], next = new Set();
+  for (const address of marked) {
+    if (address !== inView) next.add(address);
+    else if (left.has(address)) clear.push(address);
+  }
+  return { clear, left: next };
+}
