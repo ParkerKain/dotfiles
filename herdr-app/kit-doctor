@@ -10,6 +10,8 @@
 The machine manifest (herdr-app/machines/<machine>.toml, [doctor]) names the checkouts and the checks
 that apply, so Omarchy checks dotfiles and Parker Core while the Mac adds the kit. Exit 1 on any fail.
 Nothing here writes into a repo or changes the setup: every fix is printed for Parker or an agent to run.
+The one exception is the worktrees check, whose agent-wt prune fetches each origin with --prune (skipped with
+--offline). That updates remote-tracking refs, so worktrees runs after checkouts and tracking-refs.
 
 Checks (fail means drift that changes what agents do, warn means cleanup):
   tests          fail  each repo's test entry point passes
@@ -51,7 +53,7 @@ import machine  # noqa: E402
 
 FAIL_CHECKS = {"tests", "plugin-fresh", "links", "hook-targets", "skills", "vendored", "mod-links"}
 ALL_CHECKS = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
-              "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs",
+              "feedback", "mod-links", "checkouts", "tracking-refs", "worktrees",
               "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks", "maintenance-note"]
 # Each repo's test entry point, relative to the repo.
 TESTS = {"kit": "scripts/test", "dotfiles": "herdr-app/test/run"}
@@ -449,15 +451,15 @@ def prune_report(kit, offline):
     args = [sys.executable, str(kit / "tools/worktrees/agent-wt"), "prune", "--json"] + (["--offline"] if offline else [])
     # stdout alone holds the JSON, so a warning on stderr can't break it. run() would merge the two.
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return None, "timed out after 300s"
     except OSError as e:
         return None, str(e)
-    out = r.stdout or ""
-    last = ((out + (r.stderr or "")).strip().splitlines() or ["no output"])[-1]
-    if r.returncode != 0:
-        return None, f"exit {r.returncode}: {last}"
+    out = proc.stdout or ""
+    last = ((out + (proc.stderr or "")).strip().splitlines() or ["no output"])[-1]
+    if proc.returncode != 0:
+        return None, f"exit {proc.returncode}: {last}"
     try:
         rows = json.loads(out)
     except ValueError:

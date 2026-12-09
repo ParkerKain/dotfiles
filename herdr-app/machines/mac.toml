@@ -47,5 +47,5 @@ rules = [
 # kit-doctor's checkouts (by role) and the checks that apply here. See kit-doctor in README.md.
 repos = { kit = "~/Documents/internal/repos/parker-agent-kit", dotfiles = "~/dotfiles", core = "~/Documents/personal/repos/parker-plugins" }
 checks = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "skills", "vendored", "modes",
-          "feedback", "mod-links", "worktrees", "checkouts", "tracking-refs",
+          "feedback", "mod-links", "checkouts", "tracking-refs", "worktrees",
           "jobs-missed", "jobs-outcomes", "jobs-clock", "jobs-stale-panes", "hooks", "maintenance-note"]

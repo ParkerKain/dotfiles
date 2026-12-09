@@ -371,6 +371,42 @@ class CommandChecks(Base):
                 self.assertEqual(ctx.results[0]["detail"], f"can't read its report ({why}), so these rows come from agent-wt status")
                 self.assertEqual(ctx.results[1]["fix"], "agent-wt done /w/merged")
 
+    def test_worktrees_falls_back_on_a_timeout_and_on_empty_output(self):
+        kit = self.repo("kit")
+        status = [{"path": "/w/merged", "branch": "wt/b", "sessions": [], "merged": True, "last_commit": int(time.time())}]
+        self.fake_agent_wt(kit, prune="", status=status)
+        ctx = self.run_check("worktrees")
+        self.assertEqual(ctx.results[0]["detail"], "can't read its report (output is not JSON: no output), so these rows come from agent-wt status")
+        real = subprocess.run
+
+        def slow_prune(args, **kw):
+            if "prune" in args:
+                raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+            return real(args, **kw)
+        with mock.patch.object(self.kd.subprocess, "run", slow_prune):
+            ctx = self.run_check("worktrees")
+        self.assertEqual(self.statuses(ctx, "worktrees"), [("warn", "agent-wt prune --json"), ("warn", "/w/merged")])
+        self.assertIn("(timed out after 300s)", ctx.results[0]["detail"])
+
+    def test_a_row_with_no_reason_still_warns(self):
+        kit = self.repo("kit")
+        self.fake_agent_wt(kit, prune=[{"path": "/w/a", "verdict": "needs a look"}])
+        self.assertEqual(self.run_check("worktrees").results[0]["detail"], "needs a look: no reason given")
+
+    def test_worktrees_runs_after_the_checks_its_fetch_would_change(self):
+        # agent-wt prune fetches origin with --prune, which would hide tracking-refs' stale refs.
+        import tomllib
+        orders = {"ALL_CHECKS": self.kd.ALL_CHECKS}
+        for toml in (Path(__file__).resolve().parent.parent / "machines").glob("*.toml"):
+            orders[toml.name] = tomllib.loads(toml.read_text()).get("doctor", {}).get("checks", [])
+        for name, checks in orders.items():
+            if "worktrees" not in checks:
+                continue
+            for earlier in ("checkouts", "tracking-refs"):
+                if earlier in checks:
+                    with self.subTest(name=name, check=earlier):
+                        self.assertLess(checks.index(earlier), checks.index("worktrees"))
+
     def test_worktrees_by_status_warns_on_merged_or_old_ones_with_no_session(self):
         kit = self.repo("kit")
         now = int(time.time())
