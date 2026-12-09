@@ -24,7 +24,7 @@ import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } fro
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
 import { nextWaiting, waitingAgents, isDelegatedChild } from "./waiting.js";
-import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, unreadLabel, unreadToClear, waitingSummary, SETTLED, SNOOZED, UNREAD } from "./settle.js";
+import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, unreadLabel, unreadToClear, waitingSummary, settledTurn, SETTLED, SNOOZED, UNREAD } from "./settle.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -200,24 +200,55 @@ export default class SpaceSessions extends View {
     const all = keys.flatMap(k => this.allSpaces().filter(s => this.machineKey(s) === k));
     const cores = this.sample ? [] : terminals();
     const ownersOf = new Map(all.map(space => [space.id, ownerTabs(space.tabs ?? [], allAgents, cores)]));
-    // Settled tabs (as the last render found them) go last in their space, as the sidebar draws them.
-    const settled = this.settledTabs ?? new Set();
+    const states = this.statesFor(allAgents, cores);
+    // Settled tabs, with the tabs they own, go last in their space, as the sidebar draws them.
+    const folds = this.foldsFor(all, ownersOf, allAgents, states);
     const tabOrder = all.flatMap(space => {
       const order = sidebarTabOrder(space.tabs ?? [], ownersOf.get(space.id));
-      const under = id => settled.has(id) || settled.has(ownersOf.get(space.id)?.get(id));
-      return [...order.filter(id => !under(id)), ...order.filter(under)];
+      return [...order.filter(id => !folds.under.has(id)), ...order.filter(id => folds.under.has(id))];
     });
     const rank = id => { const i = tabOrder.indexOf(id); return i < 0 ? tabOrder.length : i; };
     const ordered = allAgents.map((a, i) => [a, i]).sort((x, y) => rank(x[0].tab) - rank(y[0].tab) || x[1] - y[1]).map(([a]) => a);
-    return {all, ownersOf, ordered};
+    return {all, ownersOf, ordered, states, folds, cores};
+  }
+
+  // Waiting states for the agents shown. Sample agents have no terminals, so they keep Herdr's
+  // own blocked and done for their dots.
+  statesFor(allAgents, list) {
+    if (this.sample) return new Map(allAgents.map(a => [a.address, ["blocked", "done"].includes(a.status) ? a.status : null]));
+    return this.waitStates(allAgents, list);
+  }
+
+  // Top-level tabs whose agents are all settled or snoozed (settled), every tab under one of them,
+  // however deep (under), and the ones of those whose space's Settled group is closed (folded).
+  // Pick mode folds nothing, so every tab can be shown or hidden.
+  foldsFor(all, ownersOf, allAgents, states) {
+    const settled = new Set(this.picking ? [] : all.flatMap(space => (space.tabs ?? []).filter(tab => {
+      if (ownersOf.get(space.id)?.has(tab.id)) return false;
+      const own = allAgents.filter(a => a.tab === tab.id);
+      return tabSettled(own.map(a => states.get(a.address)), own.map(a => a.status));
+    }).map(tab => tab.id)));
+    const under = new Set(), folded = new Set();
+    for (const space of all) {
+      const owners = ownersOf.get(space.id);
+      for (const tab of space.tabs ?? []) {
+        let root = tab.id;
+        for (let n = 0; n < 8 && owners?.has(root); n++) root = owners.get(root);
+        if (!settled.has(root)) continue;
+        under.add(tab.id);
+        if (!this.openSettled.has(space.id)) folded.add(tab.id);
+      }
+    }
+    return { settled, under, folded };
   }
 
   // keys.json: Cmd+] and Cmd+[ step through agents in sidebar order. The built-in agent.next folds a
   // delegated child into its parent when it works out the current agent, so it stalls on the child.
   stepAgent(dir) {
     // Agents folded away in a closed Settled group have no row to land on, so they're skipped.
-    const folded = this.foldedTabs ?? new Set();
-    const ordered = this.orderedAgents().ordered.filter(a => !folded.has(a.tab) || a.pane === focused()?.pane);
+    const { ordered: all, folds } = this.orderedAgents();
+    const folded = folds?.folded ?? new Set();
+    const ordered = all.filter(a => !folded.has(a.tab) || a.pane === focused()?.pane);
     if (!ordered.length) return;
     const pane = focused()?.pane;
     let at = ordered.findIndex(a => a.pane === pane);
@@ -309,15 +340,19 @@ export default class SpaceSessions extends View {
     if (!agent) { this.say("No agent in view"); return; }
     const state = this.waitStates([agent], list).get(agent.address);
     if (state === UNREAD) { this.writeLabel(agent.address, UNREAD, "").then(ok => { if (ok) this.say("Marked read"); }); return; }
-    if (agent.status !== "idle" || state === "blocked") {
-      this.say(agent.status === "working" ? "Still working" : state === "blocked" ? "It needs you now" : "It's unread already");
+    if (agent.status === "working" || state === "blocked") { this.say(agent.status === "working" ? "Still working" : "It needs you now"); return; }
+    const core = list.find(c => c.address === agent.address);
+    // A done agent is unread already, so only a snooze hiding it needs clearing.
+    if (agent.status !== "idle") {
+      if (state === "snoozed") this.writeLabel(agent.address, SNOOZED, "").then(ok => { if (ok) this.say("Marked unread"); });
+      else this.say("It's unread already");
       return;
     }
     this.leftUnread.delete(agent.address);
-    const core = list.find(c => c.address === agent.address);
-    // Unsettle it too, since a settled mark hides an unread one for the same turn.
+    // Unsettle and wake it too, since either mark hides an unread one. A snoozed agent can be
+    // settled underneath, so check the settled label itself, not the state.
     const writes = [this.writeLabel(agent.address, ...unreadLabel(core))];
-    if (state === SETTLED) writes.push(this.writeLabel(agent.address, SETTLED, ""));
+    if (settledTurn(core?.labels) !== null) writes.push(this.writeLabel(agent.address, SETTLED, ""));
     if (state === "snoozed") writes.push(this.writeLabel(agent.address, SNOOZED, ""));
     Promise.all(writes).then(([ok]) => { if (ok) this.say("Marked unread"); });
   }
@@ -346,8 +381,7 @@ export default class SpaceSessions extends View {
   }
   // The render's waiting work, for when the sidebar is hidden. Both steps skip repeat writes.
   tickWaiting() {
-    const list = terminals(), { ordered } = this.orderedAgents();
-    const states = this.waitStates(this.allAgents(), list);
+    const { ordered, states, cores: list } = this.orderedAgents();
     this.trackUnread(states, list);
     this.publishWaiting(ordered, new Map(list.map(c => [c.address, c])), states, list);
   }
@@ -465,12 +499,8 @@ export default class SpaceSessions extends View {
     const allAgents = this.allAgents();
     const keys = [...new Set(this.allSpaces().map(s => this.machineKey(s)))].sort((a, b) => (a ? 1 : 0) - (b ? 1 : 0));
     const multi = keys.length > 1;
-    const {all, ownersOf, ordered} = this.orderedAgents();
-    const list = this.sample ? [] : terminals();
+    const {all, ownersOf, ordered, states, folds, cores: list} = this.orderedAgents();
     const cores = new Map(list.map(c => [c.address, c]));
-    // Sample agents have no terminals, so they keep Herdr's own status for their dots.
-    const states = this.sample ? new Map(allAgents.map(a => [a.address, ["blocked", "done"].includes(a.status) ? a.status : null]))
-      : this.waitStates(allAgents, list);
     this.trackUnread(states, list);
     this.publishWaiting(ordered, cores, states, list);
     const shown = all.filter(s => !multi || !this.collapsedMachines.has(this.machineKey(s)));
@@ -481,21 +511,12 @@ export default class SpaceSessions extends View {
       if (this.handle.is_focused()) this.hadFocus = true;
       else if (this.hadFocus) this.endHints(false);
     } else this.hadFocus = false;
-    // Top-level tabs whose agents are all settled (or quiet) fold into their space's Settled group.
-    // Pick mode shows every tab, so it can show or hide any of them.
-    const settledTabs = new Set(this.picking ? [] : all.flatMap(space => (space.tabs ?? []).filter(tab => {
-      if (ownersOf.get(space.id)?.has(tab.id)) return false;
-      const own = allAgents.filter(a => a.tab === tab.id);
-      return tabSettled(own.map(a => states.get(a.address)), own.map(a => a.status));
-    }).map(tab => tab.id)));
-    const folded = (space, tab) => settledTabs.has(tab.id) && !this.openSettled.has(space.id);
-    // For orderedAgents and stepAgent: settled tabs, and the tabs folded away (owned ones too).
-    this.settledTabs = settledTabs;
-    this.foldedTabs = new Set(all.flatMap(space => (space.tabs ?? [])
-      .filter(tab => folded(space, tab) || folded(space, { id: ownersOf.get(space.id)?.get(tab.id) })).map(tab => tab.id)));
+    // Settled tabs fold into their space's Settled group (foldsFor). Hint letters follow the
+    // screen: folded tabs get none, and an open group's tabs come last.
+    const settledTabs = folds.settled;
     const targets = shown.flatMap(space => this.collapsed.has(space.id) ? [{kind:"space", id:space.id}]
-      : (space.tabs ?? []).filter(tab => !folded(space, tab) && !folded(space, { id: ownersOf.get(space.id)?.get(tab.id) }))
-        .sort((x, y) => settledTabs.has(x.id) - settledTabs.has(y.id)).map(tab => ({kind:"tab", id:tab.id})));
+      : (space.tabs ?? []).filter(tab => !folds.folded.has(tab.id))
+        .sort((x, y) => folds.under.has(x.id) - folds.under.has(y.id)).map(tab => ({kind:"tab", id:tab.id})));
     const names = labels(targets.length);
     this.hintMap = targets.map((target, i) => [names[i], target]);
     const labelFor = (kind, id) => this.hinting ? this.hintMap.find(([, x]) => x.kind === kind && x.id === id)?.[0] : null;

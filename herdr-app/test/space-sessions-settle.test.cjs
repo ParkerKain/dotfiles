@@ -441,3 +441,30 @@ test('a seen delegated child draws no ring, while its done and blocked still sho
   assert.equal(states.get('d'), 'done');
   assert.equal(states.get('o'), 'idle');
 });
+
+// Second review pass.
+test('mark unread on a snoozed agent that was settled underneath clears both, and wakes a done one', async () => {
+  let {mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'idle'}],
+    cores: [{address: 'm', turn: 3, labels: {settled: '1:3', snoozed: String(Date.now() + 9e6)}}]});
+  mod.markUnreadInView(); await tick();
+  assert.deepEqual(labelled, ['label m unread=3', 'label m settled=', 'label m snoozed=']);
+  ({mod, labelled, notes} = sidebar({focusedPane: 'pm', agents: [{address: 'm', pane: 'pm', status: 'done'}],
+    cores: [{address: 'm', turn: 3, labels: {snoozed: String(Date.now() + 9e6)}}]}));
+  mod.markUnreadInView(); await tick();
+  assert.deepEqual(labelled, ['label m snoozed=']); assert.deepEqual(notes, ['Marked unread']);
+});
+
+test('the fold is worked out fresh each time, with no render, and reaches tabs owned two levels down', () => {
+  const tabs = [{id: 'x', name: 'X', active: true}, {id: 's', name: 'S'}, {id: 'k', name: 'K'}, {id: 'g', name: 'G'}];
+  const agents = [{address: 'ax', tab: 'x', pane: 'px', space: 's', status: 'idle'}, {address: 'as', tab: 's', pane: 'ps', space: 's', status: 'idle'},
+    {address: 'ak', tab: 'k', pane: 'pk', space: 's', status: 'idle'}, {address: 'ag', tab: 'g', pane: 'pg', space: 's', status: 'idle'}];
+  // k is owned by s (its agent's parent is as), and g by k.
+  const cores = [{address: 'ax', turn: 1}, {address: 'as', turn: 1, labels: {settled: '1:1'}}, {address: 'ak', turn: 1, parent: 'as'}, {address: 'ag', turn: 1, parent: 'ak'}];
+  const {mod} = rendered({cores, agents, tabs});
+  const r = mod.orderedAgents();
+  assert.deepEqual([...r.ordered.map(x => x.address)], ['ax', 'as', 'ak', 'ag']);
+  assert.deepEqual([...r.folds.folded].sort(), ['g', 'k', 's']);
+  // It blocks while the sidebar is hidden: out of the fold at once.
+  agents[1].status = 'blocked';
+  assert.deepEqual([...mod.orderedAgents().folds.folded], []);
+});
