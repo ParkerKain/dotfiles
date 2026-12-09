@@ -36,6 +36,7 @@ const GROUPS = [
     ["agent.next", "Next agent"],
     ["space-sessions.prev-agent", "Previous agent"],
     ["agent.prev", "Previous agent"],
+    ["space-sessions.next-waiting", "Next waiting agent"],
     ["space.next", "Next space"],
     ["space.prev", "Previous space"],
     ["layout.switch", "Switch layout"],

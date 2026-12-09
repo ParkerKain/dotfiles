@@ -13,6 +13,7 @@
     "cmd-alt-[": "space.prev",
     "cmd-]": "space-sessions.next-agent",
     "cmd-[": "space-sessions.prev-agent",
+    "cmd-;": "space-sessions.next-waiting",
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
     "cmd-shift-n": "mod.open:session-launcher",
@@ -86,6 +87,7 @@
   "layout:Demo": {
     "cmd-]": "terminal",
     "cmd-[": "terminal",
+    "cmd-;": "terminal",
     "cmd-alt-]": "terminal",
     "cmd-alt-[": "terminal",
     "cmd-shift-l": "terminal",

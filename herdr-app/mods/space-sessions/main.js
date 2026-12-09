@@ -10,12 +10,16 @@
 // (they name real tasks), and right-click menus don't open (their worktree list names branches).
 // "Showcase: choose what shows" (space-sessions.demo-pick) turns on pick mode outside Showcase:
 // clicking a space or tab shows or hides it, and Esc ends it. Inside Showcase it does nothing.
+//
+// Cmd+; (space-sessions.next-waiting) goes to the agent that has waited on you longest: blocked
+// first, then done, oldest first, skipping delegated children. The rule is in waiting.js.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, props, shared, setShared, checking, setAgentOrder, openOverlay, nextCommand, terminals } from "herdr";
+import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, props, shared, setShared, checking, setAgentOrder, openOverlay, nextCommand, terminals, notify } from "herdr";
 import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } from "./model.js";
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
+import { nextWaiting } from "./waiting.js";
 
 // Task lines: the same task-to-session match as the ops-tasks panel.
 const TASK_LABEL = "ops-task";
@@ -57,6 +61,7 @@ export default class SpaceSessions extends View {
         if (command === "focus") this.handle.focus();
         if (command === "next-agent") this.stepAgent(1);
         if (command === "prev-agent") this.stepAgent(-1);
+        if (command === "next-waiting") this.nextWaitingAgent();
         if (command === "demo-pick") this.togglePicking();
         cx.notify();
       }
@@ -199,6 +204,20 @@ export default class SpaceSessions extends View {
     this.act("tab.select", { id: next.tab });
     if (next.pane) this.act("pane.focus", { pane: next.pane });
   }
+
+  // keys.json: Cmd+; goes to the waiting agent next in line (waiting.js). In Showcase allAgents()
+  // holds only shown agents, so it never reaches a hidden one. With none, it says so and stays.
+  nextWaitingAgent() {
+    const ordered = this.orderedAgents().ordered;
+    const cores = new Map((this.sample ? [] : terminals()).map(c => [c.address, c]));
+    const pane = focused()?.pane;
+    const current = ordered.find(a => a.pane === pane)?.address ?? null;
+    const { agent, reason } = nextWaiting(ordered, cores, current);
+    if (!agent) { this.say(reason === "none" ? "Nothing waiting" : "Nothing else waiting"); return; }
+    this.act("tab.select", { id: agent.tab });
+    if (agent.pane) this.act("pane.focus", { pane: agent.pane });
+  }
+  say(title) { if (!this.sample) notify({ title, level: "info", timeout: 2000 }); }
 
   startHints() {
     if (this.hinting) { this.endHints(); return; }
