@@ -16,9 +16,15 @@ export function isDelegatedChild(core) {
   return Boolean(core?.parent) || core?.labels?.["herdr-delegate"] === "1";
 }
 
-// The waiting agents in the order the key visits them. `ordered` is the sidebar order and `cores`
-// maps an agent's address to its terminals() entry.
-export function waitingAgents(ordered, cores, rule = blockedThenDone) {
+// Visit order: rank, then known since before unknown, then oldest since, then sidebar position.
+function compareRows(a, b) {
+  return a.rank - b.rank
+    || (a.since === null) - (b.since === null)
+    || (a.since ?? 0) - (b.since ?? 0)
+    || a.index - b.index;
+}
+
+function waitingRows(ordered, cores, rule) {
   const rows = [];
   ordered.forEach((agent, index) => {
     const core = cores.get(agent.address);
@@ -27,24 +33,35 @@ export function waitingAgents(ordered, cores, rule = blockedThenDone) {
     if (rank === null || rank === undefined) return;
     rows.push({ agent, rank, since: typeof agent.since === "number" ? agent.since : null, index });
   });
-  rows.sort((a, b) => a.rank - b.rank
-    || (a.since === null) - (b.since === null)
-    || (a.since ?? 0) - (b.since ?? 0)
-    || a.index - b.index);
-  return rows.map(row => row.agent);
+  return rows.sort(compareRows);
+}
+
+// The waiting agents in the order the key visits them. `ordered` is the sidebar order and `cores`
+// maps an agent's address to its terminals() entry.
+export function waitingAgents(ordered, cores, rule = blockedThenDone) {
+  return waitingRows(ordered, cores, rule).map(row => row.agent);
 }
 
 // The agent to go to from `current` (the focused agent's address, or null), as
-// { agent, reason }. From an agent in the list it goes to the one after it, wrapping, so the
-// first press from the longest waiter goes to the second and repeated presses reach every
-// blocked agent, which stays blocked while looked at. From anywhere else it goes to the first.
-// agent is null when nothing is waiting ("none") or the only waiting agent is the one in view
-// ("only-current").
-export function nextWaiting(ordered, cores, current, rule = blockedThenDone) {
-  const list = waitingAgents(ordered, cores, rule);
-  if (!list.length) return { agent: null, reason: "none" };
-  const at = current ? list.findIndex(agent => agent.address === current) : -1;
-  if (at < 0) return { agent: list[0], reason: "first" };
-  if (list.length === 1) return { agent: null, reason: "only-current" };
-  return { agent: list[(at + 1) % list.length], reason: "after-current" };
+// { agent, reason, mark }. From an agent in the list it goes to the one after it, wrapping, so
+// the first press from the longest waiter goes to the second and repeated presses reach every
+// blocked agent, which stays blocked while looked at. A done agent turns idle once looked at and
+// leaves the list, so `last` (the mark the previous press returned) lets the next press carry on
+// from where that agent stood instead of going back to the first. From anywhere else it goes to
+// the first. agent is null when nothing is waiting ("none") or the only waiting agent is the one
+// in view ("only-current"). Keep `mark` and pass it back as `last` on the next press.
+export function nextWaiting(ordered, cores, current, rule = blockedThenDone, last = null) {
+  const rows = waitingRows(ordered, cores, rule);
+  const pick = (row, reason) => ({ agent: row.agent, reason, mark: { address: row.agent.address, rank: row.rank, since: row.since, index: row.index } });
+  if (!rows.length) return { agent: null, reason: "none", mark: null };
+  const at = current ? rows.findIndex(row => row.agent.address === current) : -1;
+  if (at >= 0) {
+    if (rows.length === 1) return { agent: null, reason: "only-current", mark: null };
+    return pick(rows[(at + 1) % rows.length], "after-current");
+  }
+  if (current && last?.address === current) {
+    const after = rows.find(row => compareRows(row, last) > 0);
+    if (after) return pick(after, "after-last");
+  }
+  return pick(rows[0], "first");
 }

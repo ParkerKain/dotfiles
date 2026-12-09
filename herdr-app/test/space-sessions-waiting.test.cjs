@@ -38,9 +38,9 @@ test('a delegated child is skipped, by its parent or its herdr-delegate label', 
 });
 
 test('with nothing waiting it goes nowhere', () => {
-  same({...nextWaiting([], none, null)}, {agent: null, reason: 'none'});
+  same({...nextWaiting([], none, null)}, {agent: null, reason: 'none', mark: null});
   const quiet = [agent('w', 'working', 1), agent('i', 'idle', 2)];
-  same({...nextWaiting(quiet, none, 'w')}, {agent: null, reason: 'none'});
+  same({...nextWaiting(quiet, none, 'w')}, {agent: null, reason: 'none', mark: null});
   const onlyChild = [agent('c', 'blocked', 1)];
   assert.equal(nextWaiting(onlyChild, new Map([['c', {parent: 'p'}]]), null).reason, 'none');
 });
@@ -62,9 +62,32 @@ test('already on the first one it goes to the second, and repeated presses reach
   assert.deepEqual(seen, ['b2', 'b3', 'b1']);
 });
 
+test('a done agent that turned idle once looked at does not send the next press back to the first', () => {
+  // Blocked A, done B and C. Looking at B turns it idle, so it leaves the list.
+  const status = {a: 'blocked', b: 'done', c: 'done'};
+  const since = {a: 100, b: 200, c: 300};
+  const now = () => ['a', 'b', 'c'].map(id => agent(id, status[id], since[id]));
+  let at = 'elsewhere', last = null; const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const r = nextWaiting(now(), none, at, undefined, last);
+    at = r.agent.address; last = r.mark; seen.push(at);
+    if (status[at] === 'done') status[at] = 'idle';
+  }
+  assert.deepEqual(seen, ['a', 'b', 'c', 'a']);
+});
+
+test('the last mark only counts while you are still on that agent', () => {
+  const ordered = [agent('a', 'blocked', 100), agent('b', 'idle', 200), agent('c', 'done', 300), agent('x', 'idle', 1)];
+  const mark = {address: 'b', rank: 1, since: 200, index: 1};
+  assert.equal(nextWaiting(ordered, none, 'b', undefined, mark).agent.address, 'c');
+  assert.equal(nextWaiting(ordered, none, 'x', undefined, mark).agent.address, 'a');
+  // Past the end of the list it wraps to the first.
+  assert.equal(nextWaiting(ordered, none, 'b', undefined, {address: 'b', rank: 1, since: 999, index: 1}).agent.address, 'a');
+});
+
 test('on the only waiting agent it stays put', () => {
   const ordered = [agent('b1', 'blocked', 100), agent('i', 'idle', 1)];
-  same({...nextWaiting(ordered, none, 'b1')}, {agent: null, reason: 'only-current'});
+  same({...nextWaiting(ordered, none, 'b1')}, {agent: null, reason: 'only-current', mark: null});
 });
 
 test('a later rule can drop agents and rank them its own way', () => {
@@ -77,13 +100,13 @@ test('a later rule can drop agents and rank them its own way', () => {
 });
 
 // The command, run through the mod with no Herdr.
-function sidebar({focusedPane = 'none', cores = [], sample = false} = {}) {
+function sidebar({focusedPane = 'none', cores = [], sample = false, extra = {}} = {}) {
   const ran = [], notes = [];
   const context = {View: class {}, div: element, h_flex: element, v_flex: element, svg: element, image: element,
-    checking: () => sample, focused: () => ({pane: focusedPane}), layout: () => ({id: 'root', children: []}), panes: () => [],
+    checking: () => sample, focused: () => ({pane: typeof focusedPane === 'function' ? focusedPane() : focusedPane}), layout: () => ({id: 'root', children: []}), panes: () => [],
     run: (n, a) => ran.push([n, a]), props: () => ({}), shared: () => null, setShared() {}, terminals: () => cores,
     hc: async () => ({stdout: '{}'}), exec: async () => ({stdout: '{}', code: 1}), home: () => '/nowhere', setAgentOrder() {},
-    notify: n => notes.push(n.title), nextCommand: () => new Promise(() => {}),
+    notify: n => notes.push(n.title), ...extra, nextCommand: () => new Promise(() => {}),
     localStorage: {getItem: () => null, setItem() {}}};
   loadMod(root, 'space-sessions', context);
   const mod = new context.Mod();
@@ -110,6 +133,30 @@ test('Cmd+; with nothing waiting says so and moves nothing', () => {
   mod.allAgents = () => [{address: 'm', tab: 'main', pane: 'pm', status: 'blocked', since: 1}];
   mod.nextWaitingAgent();
   assert.deepEqual(notes, ['Nothing waiting', 'Nothing else waiting']);
+});
+
+test('Cmd+; carries on past a done agent across presses through the mod', () => {
+  let focusedPane = 'elsewhere';
+  const {mod, ran} = sidebar({focusedPane: () => focusedPane});
+  const status = {a: 'blocked', b: 'done', c: 'done'};
+  mod.allAgents = () => ['a', 'b', 'c'].map((id, i) => ({address: id, tab: 'main', pane: 'p' + id, status: status[id], since: 10 * (i + 1)}));
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    mod.nextWaitingAgent();
+    focusedPane = ran.filter(([n]) => n === 'pane.focus').at(-1)[1].pane;
+    const id = focusedPane.slice(1);
+    seen.push(id);
+    if (status[id] === 'done') status[id] = 'idle';
+  }
+  assert.deepEqual(seen, ['a', 'b', 'c', 'a']);
+});
+
+test('Cmd+; does nothing in Present (the Demo layout)', () => {
+  const {mod, ran, notes} = sidebar({focusedPane: 'none', extra: {shared: key => key === 'layout' ? 'Demo' : null}});
+  mod.allAgents = () => [{address: 'a', tab: 'main', pane: 'pa', status: 'blocked', since: 1}];
+  mod.nextWaitingAgent();
+  same(ran.filter(([n]) => n === 'tab.select' || n === 'pane.focus'), []);
+  same(notes, []);
 });
 
 test('Cmd+; in the sample (herdr-app check) runs nothing and posts nothing', () => {

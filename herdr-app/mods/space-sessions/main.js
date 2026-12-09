@@ -207,12 +207,16 @@ export default class SpaceSessions extends View {
 
   // keys.json: Cmd+; goes to the waiting agent next in line (waiting.js). In Showcase allAgents()
   // holds only shown agents, so it never reaches a hidden one. With none, it says so and stays.
+  // this.waitMark is where the last press went, so a done agent that turned idle once looked at
+  // doesn't send the next press back to the first. Present (the Demo layout) never jumps.
   nextWaitingAgent() {
+    if (!this.sample && shared("layout") === "Demo") return;
     const ordered = this.orderedAgents().ordered;
     const cores = new Map((this.sample ? [] : terminals()).map(c => [c.address, c]));
     const pane = focused()?.pane;
     const current = ordered.find(a => a.pane === pane)?.address ?? null;
-    const { agent, reason } = nextWaiting(ordered, cores, current);
+    const { agent, reason, mark } = nextWaiting(ordered, cores, current, undefined, this.waitMark);
+    this.waitMark = mark;
     if (!agent) { this.say(reason === "none" ? "Nothing waiting" : "Nothing else waiting"); return; }
     this.act("tab.select", { id: agent.tab });
     if (agent.pane) this.act("pane.focus", { pane: agent.pane });
