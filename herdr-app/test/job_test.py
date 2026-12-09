@@ -429,6 +429,56 @@ esac
         self.assertEqual(last["status"], "not-started")
         self.assertIn("10 minutes", last["outcome"])
 
+    def test_a_slow_start_records_what_the_screen_shows(self):
+        # A startup prompt (folder trust, Codex's hook review) holds the first turn back and says why on
+        # screen. On 2026-12-08 that cost a session-prep run, and runs.jsonl only said "no outcome".
+        self.write("prep", f'repo = "{self.repo}"\nagent = "codex"\nprompt = "x"\nclose_when_done = true\n')
+        (self.tmp / "screen.json").write_text(json.dumps({"complete": True, "how": "screen", "text": (
+            "  Hooks need review  \n\n 2 hooks changed, see https://example.com/docs/hooks?t=secret\n> Trust all\n")}))
+        hc = f"""#!/bin/sh
+case "$1" in
+  run) echo '{{"address": "t1"}}' ;;
+  read) cat '{self.tmp}/screen.json' ;;
+  wait) echo '{{"status": "idle", "reason": "status"}}' ;;
+  get)
+    if grep -q '"start": "slow"' '{self.tmp}/state/runs.jsonl' 2>/dev/null; then
+      n=$(cat '{self.tmp}/polls' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '{self.tmp}/polls'
+    else
+      n=0
+    fi
+    if [ $n -gt 3 ] && [ -f '{self.tmp}/answered' ]; then
+      echo '{{"state": "live", "status": {{"state": "idle"}}, "turn": 1}}'
+    else
+      echo '{{"state": "live", "status": {{"state": "idle"}}, "turn": 0}}'
+    fi ;;
+  *) echo '{{}}' ;;
+esac
+"""
+        (self.tmp / "bin/hc").write_text(hc)
+        shown = "Hooks need review | 2 hooks changed, see example.com | > Trust all"
+        # Never answered: the slow mark and the not-started line both carry the screen, with the URL cut to its host.
+        r = self.job("run", "prep", env={"JOB_POLL_SECONDS": "0.0001"}, check=False)
+        self.assertEqual(r.returncode, 2)
+        runs = [json.loads(line) for line in (self.tmp / "state/runs.jsonl").read_text().splitlines()]
+        self.assertEqual((runs[1]["start"], runs[1]["screen"]), ("slow", shown))
+        self.assertEqual(runs[-1]["outcome"], f"error: agent did not start a turn in 10 minutes; on screen: {shown}")
+        self.assertIn(shown, json.loads(r.stdout)["why"])
+        # Answered late, then the turn ends with no outcome line (what happened on 2026-12-08).
+        (self.tmp / "state/runs.jsonl").unlink()
+        (self.tmp / "answered").touch()
+        out = json.loads(self.job("run", "prep").stdout)
+        self.assertRegex(out["outcome"], r"^no outcome: session ended with status idle after \d+s, 1 turn, no outcome reported; "
+                                         r"the start was slow, with this on screen: Hooks need review \| ")
+        self.assertEqual((self.tmp / "state/prep.outcome").read_text().strip(), out["outcome"])
+
+    def test_a_slow_start_with_no_readable_screen_records_as_before(self):
+        self.write("prep", f'repo = "{self.repo}"\nagent = "codex"\nprompt = "x"\nclose_when_done = true\n')
+        self.fake_session("idle", turn=0)  # read answers {}, as an older hc would
+        r = self.job("run", "prep", env={"JOB_POLL_SECONDS": "0.0001"}, check=False)
+        runs = [json.loads(line) for line in (self.tmp / "state/runs.jsonl").read_text().splitlines()]
+        self.assertNotIn("screen", runs[1])
+        self.assertEqual(runs[-1]["outcome"], "error: agent did not start a turn in 10 minutes")
+
     def test_a_session_that_errors_still_records_an_outcome(self):
         self.fake_session("error")
         self.write("brief", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\nclose_when_done = true\n')

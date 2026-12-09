@@ -26,8 +26,9 @@ Scheduling uses launchd on macOS and systemd user timers on Linux. Nothing here
 is a daemon: the scheduler fires `job run` or `job check`.
 
 Records live in ~/.local/state/parker-jobs/. runs.jsonl has a line for every
-`job run`: its start, a completion line for close_when_done, keep and errored runs,
-and a skip line when a pause stopped it. hooks.jsonl has one line per hook check
+`job run`: its start, a slow-start mark with what the screen showed (a startup prompt
+says why there), a completion line for close_when_done, keep and errored runs, and a
+skip line when a pause stopped it. hooks.jsonl has one line per hook check
 (30 days, mode 0600), with any URL in a result or error cut to its host.
 
   job list                  every job and hook, its kind and schedule
@@ -420,6 +421,18 @@ def wait_for_start(addr, timeout=45):
         time.sleep(POLL)
 
 
+def screen_text(addr, limit=300):
+    """What a session's screen shows, as one short line, or None. Read when a run is slow to start,
+    because a startup prompt (folder trust, Codex's hook review) is on screen and says why. Never
+    raises: a run must not fail over its own diagnostics."""
+    try:
+        text = hc("read", addr, check=False).get("text")
+        lines = [" ".join(line.split()) for line in str(text or "").splitlines() if line.strip()]
+        return scrub(" | ".join(lines), limit) or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def run(args):
     job = load(args.name)
     if job["kind"] != "job":
@@ -470,17 +483,22 @@ def run(args):
     record(job["name"], session, addr, ts=int(started_at), **({"expect": expect} if expect else {}),
            **started_by("job", job["name"]))
     info, status = wait_for_start(addr)
+    slow_screen = None
     if status is None or (status == "idle" and info.get("turn", 0) == 0):
         # A slow start (a trust prompt, a slow MCP server) can still begin. Keep watching for
         # 10 minutes so the run still gets its completion line, outcome and auto-close.
-        record(job["name"], session, addr, ts=int(started_at), start="slow")
+        slow_screen = screen_text(addr)
+        record(job["name"], session, addr, ts=int(started_at), start="slow",
+               **({"screen": slow_screen} if slow_screen else {}))
         info, status = wait_for_start(addr, timeout=600)
         if status is None or (status == "idle" and info.get("turn", 0) == 0):
+            shown = screen_text(addr) or slow_screen
+            shown = f"; on screen: {shown}" if shown else ""
             record(job["name"], session, addr, ts=int(started_at), status="not-started",
-                   outcome="error: agent did not start a turn in 10 minutes")
+                   outcome="error: agent did not start a turn in 10 minutes" + shown)
             print(json.dumps({"session": session, "address": addr, "started": False,
                               "why": "agent did not start a turn within 10 minutes. "
-                                     f"Open it (hc attach {session}) to check for a startup prompt."}))
+                                     f"Open it (hc attach {session}) to check for a startup prompt{shown}."}))
             sys.exit(2)
     # A keep run waits out a permission or input prompt too, for up to 12 hours, so its outcome
     # line is the agent's and not "blocked".
@@ -505,7 +523,7 @@ def run(args):
     # A keep run's session stays open for Parker either way.
     if close or keep or status == "error":
         turn = hc("get", addr, check=False).get("turn", info.get("turn"))
-        line = ensure_outcome(outcome, status, turn, time.time() - started_at)
+        line = ensure_outcome(outcome, status, turn, time.time() - started_at, slow_screen)
         result["closed"], result["outcome"] = close_if_ok(addr, outcome) if close else (False, line)
         record(job["name"], session, addr, ts=int(started_at), status=status, turn=turn,
                duration=int(time.time() - started_at), outcome=result["outcome"], closed=result["closed"])
@@ -521,15 +539,18 @@ def took(seconds):
     return f"{seconds}s" if seconds < 120 else f"{seconds // 60}m" if seconds < 7200 else f"{seconds // 3600}h"
 
 
-def ensure_outcome(outcome, status, turn, seconds):
+def ensure_outcome(outcome, status, turn, seconds, slow_screen=None):
     """The agent's outcome line, or one written for it when the session stopped without one
-    (an `error` status, or a finished turn that never wrote the file)."""
+    (an `error` status, or a finished turn that never wrote the file). slow_screen is what the
+    screen showed when the start was slow, added to a written line because it is the likely cause."""
     text = outcome.read_text().strip() if outcome.exists() else ""
     if text:
         return text.splitlines()[0]
     kind = "error" if status in ("error", None) else "no outcome"
     turns = f", {turn} turn{'' if turn == 1 else 's'}" if turn is not None else ""
     line = f"{kind}: session ended with status {status or 'unknown'} after {took(seconds)}{turns}, no outcome reported"
+    if slow_screen:
+        line += f"; the start was slow, with this on screen: {slow_screen}"
     outcome.write_text(line + "\n")
     return line
 
