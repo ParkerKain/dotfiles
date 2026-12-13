@@ -52,6 +52,8 @@ APP = Path("/Applications/Herdr.app")
 APP_BIN = APP / "Contents/MacOS/Herdr"
 STATE = Path.home() / ".local/state/herdr-smoke"   # short on purpose: the core's socket path is capped near 100 bytes
 REAL_BIN = Path.home() / ".local/bin"
+# The AeroSpace workspace the test window moves to, out of the way of the numbered ones in use.
+SMOKE_WORKSPACE = "smoke"
 SESSION = "smoke"
 DEMO_TOOLS = ("ops-tasks", "day-view", "artifacts", "factory", "claude-usage", "session-context")
 # CLIs a panel reads, each behind a shim that logs its calls: the kit's fake-data tools, and the job engine.
@@ -388,6 +390,25 @@ class Window:
             time.sleep(0.2)
         for pid in self.core_pids():
             os.kill(pid, signal.SIGTERM)
+
+    def tuck(self):
+        """Move the test window onto its own AeroSpace workspace, so it doesn't tile into the one in use.
+        Herdr keeps drawing a window AeroSpace has parked off screen, so checks and shots still work."""
+        aerospace = shutil.which("aerospace", path="/opt/homebrew/bin:/usr/local/bin")
+        if not aerospace or not self.is_ours(self.pid):
+            return
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            r = subprocess.run([aerospace, "list-windows", "--monitor", "all", "--pid", str(self.pid),
+                                "--format", "%{window-id}"], capture_output=True, text=True)
+            if r.returncode:
+                return                          # AeroSpace isn't running
+            if ids := r.stdout.split():
+                for wid in ids:
+                    subprocess.run([aerospace, "move-node-to-workspace", "--window-id", wid, SMOKE_WORKSPACE],
+                                   capture_output=True, text=True)
+                return
+            time.sleep(0.2)
 
     def to_front(self):
         """Make the test window the active one. Returns the pid of the app that was in front."""
@@ -1016,6 +1037,8 @@ def main():
         window = Window(kit, out, watch)
         window.build()
         window.start()
+        if not args.front:
+            window.tuck()
         runner = Runner(window, args.verbose, args.front)
         previous = window.to_front() if args.front else None
         runner.open_home()
