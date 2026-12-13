@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Writes the six horizon themes (one lead color each) and checks they read well.
+
+    python3 herdr-app/themes/horizons.py           # check, then write themes/<name>.json
+    python3 herdr-app/themes/horizons.py --check   # check only, write nothing
+
+Each theme pairs with a saved look in looks/ and a wallpaper in ~/Pictures/wallpapers/found.
+Its ground and accent are sampled from that wallpaper, so the glass Frosted tints from the
+theme sits on the picture without a seam. The contrast rules are jade.py's.
+"""
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from jade import check, delta_e  # noqa: E402
+
+# ansi order: black red green yellow blue magenta cyan white, then the bright eight.
+THEMES = {
+    # Orange sunset over a wine-black cliff (found/ember-cliff-sunset).
+    "ember": {
+        "background": "#1c1013", "foreground": "#f4e4da", "selection": "#4a2520", "cursor": "#ff7a45",
+        "ansi": ["#2b1a1d", "#f2666a", "#a8cc7c", "#f5b956", "#82abdb", "#dc8fbd", "#74c6be", "#e6d6cc",
+                 "#8c7470", "#ff8a85", "#c2e09c", "#fad084", "#a4c3e8", "#e9acd0", "#98dcd4", "#fbf3ee"],
+        "colors": {"chrome": "#150b0e", "canvas": "#10080a", "surface": "#24161a", "accent": "#ff7a45",
+                   "accent_foreground": "#1e0904", "border": "#35211f", "selected": "#3e2321",
+                   "hover": "#271719", "muted": "#b49c95", "dim": "#8c7470"},
+    },
+    # Moonlit blue valley and lake (found/ocean-moon-valley).
+    "tidewater": {
+        "background": "#0b1626", "foreground": "#dce7f3", "selection": "#1d3a5e", "cursor": "#5eb0f0",
+        "ansi": ["#16243b", "#f07c88", "#7fd09d", "#ebca7a", "#5eb0f0", "#b89cf0", "#4fd6c4", "#c9d5e4",
+                 "#62799a", "#ff9ca6", "#b7e89f", "#f4da9a", "#8ec9f5", "#cfbaf6", "#86e6d8", "#eef4fb"],
+        "colors": {"chrome": "#08101c", "canvas": "#060c16", "surface": "#111e30", "accent": "#5eb0f0",
+                   "accent_foreground": "#04101d", "border": "#1c2c44", "selected": "#1b3252",
+                   "hover": "#132237", "muted": "#95a8c0", "dim": "#6a7f9c"},
+    },
+    # Orange dune under a deep teal night (found/desert-dune-moon).
+    "dune": {
+        "background": "#0e2029", "foreground": "#f0e5d6", "selection": "#2b4550", "cursor": "#ebae62",
+        "ansi": ["#1a2f3a", "#f0766a", "#9fcb8b", "#ebae62", "#7cafd9", "#d59dc4", "#67c9c0", "#ddd3c4",
+                 "#6c8793", "#f9978d", "#bbdfa9", "#f6cb8e", "#9fc7ea", "#e4b9d7", "#92ddd5", "#f9f1e5"],
+        "colors": {"chrome": "#0a1920", "canvas": "#07131a", "surface": "#132831", "accent": "#ebae62",
+                   "accent_foreground": "#1d1104", "border": "#1f3741", "selected": "#22404b",
+                   "hover": "#152b35", "muted": "#a3b3b5", "dim": "#748e98"},
+    },
+    # Violet dusk over pink peaks, fire tower and waterfall (found/twilight-violet-peaks).
+    "violet-hour": {
+        "background": "#16112b", "foreground": "#e8e0f6", "selection": "#382b62", "cursor": "#b591ff",
+        "ansi": ["#231b3f", "#f27c9b", "#8fd7a9", "#f0c987", "#84a8f6", "#e08ce0", "#74d2e2", "#d6cee8",
+                 "#726893", "#ff9cb5", "#aee7c3", "#f6d9a6", "#a7c2fb", "#ecaeec", "#9be3ef", "#f5f1fc"],
+        "colors": {"chrome": "#100c21", "canvas": "#0c0919", "surface": "#1d1736", "accent": "#b591ff",
+                   "accent_foreground": "#140a2c", "border": "#2a2148", "selected": "#30265a",
+                   "hover": "#1f1839", "muted": "#a89fc4", "dim": "#7a7099"},
+    },
+    # Crimson ridge over a slate pine valley in autumn (found/crimson-autumn-ridge).
+    "maple": {
+        "background": "#15191e", "foreground": "#ece4df", "selection": "#40292b", "cursor": "#f7737a",
+        "ansi": ["#22272d", "#f7737a", "#99c98a", "#efb75c", "#7eaad6", "#d491c6", "#6cc3c2", "#dcd4cf",
+                 "#727c86", "#ff878d", "#b6dca8", "#f7cd85", "#a0c3e8", "#e3b0d8", "#94d8d7", "#f8f3f0"],
+        "colors": {"chrome": "#101317", "canvas": "#0c0f12", "surface": "#1b2026", "accent": "#f7737a",
+                   "accent_foreground": "#1d0507", "border": "#2a3037", "selected": "#36282b",
+                   "hover": "#1e2329", "muted": "#a8a7ab", "dim": "#7a838d"},
+    },
+    # Snow peak and a still lake at blue hour, low saturation (found/arctic-snow-peak).
+    "glacier": {
+        "background": "#232838", "foreground": "#e4e9f2", "selection": "#34405c", "cursor": "#97d3ef",
+        "ansi": ["#2f3549", "#ec8a96", "#94d2b0", "#e6cf93", "#8fb2ec", "#d6a3dc", "#97d3ef", "#d3d9e4",
+                 "#76809c", "#f5a5ae", "#c3e6a8", "#efdcaa", "#a3bdf5", "#e3bfe6", "#b4e2f7", "#f4f7fb"],
+        "colors": {"chrome": "#1b1f2d", "canvas": "#161926", "surface": "#2a2f41", "accent": "#97d3ef",
+                   "accent_foreground": "#0b1b24", "border": "#363c52", "selected": "#36425e",
+                   "hover": "#282d40", "muted": "#a7afc3", "dim": "#7d87a2"},
+    },
+}
+
+# The themes the new ones sit beside in the Look presets picker. They should read as different looks.
+NEIGHBOURS = ["terafox", "rose-pine-moon"]
+
+
+def main():
+    problems = [p for name, t in THEMES.items() for p in check(name, t)]
+    pool = dict(THEMES)
+    for name in NEIGHBOURS:
+        t = json.loads((HERE / f"{name}.json").read_text())
+        pool[name] = {**t, "colors": {"accent": t.get("colors", {}).get("accent", t["cursor"]), **t.get("colors", {})}}
+    names = list(pool)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if a in NEIGHBOURS and b in NEIGHBOURS:
+                continue
+            da = delta_e(pool[a]["colors"]["accent"], pool[b]["colors"]["accent"])
+            db = delta_e(pool[a]["background"], pool[b]["background"])
+            # A lead color is the accent: two themes need accents clearly apart, whatever the ground.
+            if da < 20:
+                problems.append(f"{a} and {b} lead with the same color: accent delta E {da:.1f}, needs 20")
+            if da < 30 and db < 8:
+                problems.append(f"{a} and {b} look alike: accent delta E {da:.1f}, background {db:.1f}")
+    for p in problems:
+        print(p)
+    if problems:
+        sys.exit(1)
+    print(f"{len(THEMES)} themes pass")
+    if "--check" in sys.argv:
+        return
+    for name, t in THEMES.items():
+        (HERE / f"{name}.json").write_text(json.dumps(t, indent=2) + "\n")
+        print(f"wrote themes/{name}.json")
+
+
+if __name__ == "__main__":
+    main()

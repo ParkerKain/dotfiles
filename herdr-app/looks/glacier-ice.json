@@ -1,0 +1,11 @@
+{
+  "name": "Glacier ice",
+  "theme": "glacier",
+  "font": "Iosevka Nerd Font Mono",
+  "ui_font": "Iosevka Nerd Font",
+  "wallpaper": {
+    "path": "~/Pictures/wallpapers/found/arctic-snow-peak.jpg",
+    "blur": 0.0,
+    "glass": "glacier"
+  }
+}

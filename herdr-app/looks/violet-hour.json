@@ -1,0 +1,11 @@
+{
+  "name": "Violet hour",
+  "theme": "violet-hour",
+  "font": "Iosevka Nerd Font Mono",
+  "ui_font": "Iosevka Nerd Font",
+  "wallpaper": {
+    "path": "~/Pictures/wallpapers/found/twilight-violet-peaks.jpg",
+    "blur": 0.0,
+    "glass": "violet-hour"
+  }
+}

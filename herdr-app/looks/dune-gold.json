@@ -1,0 +1,11 @@
+{
+  "name": "Dune gold",
+  "theme": "dune",
+  "font": "Iosevka Nerd Font Mono",
+  "ui_font": "Iosevka Nerd Font",
+  "wallpaper": {
+    "path": "~/Pictures/wallpapers/found/desert-dune-moon.jpg",
+    "blur": 0.0,
+    "glass": "dune"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Ember sunset",
+  "theme": "ember",
+  "font": "Iosevka Nerd Font Mono",
+  "ui_font": "Iosevka Nerd Font",
+  "wallpaper": {
+    "path": "~/Pictures/wallpapers/found/ember-cliff-sunset.jpg",
+    "blur": 0.0,
+    "glass": "ember"
+  }
+}

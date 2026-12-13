@@ -1,0 +1,11 @@
+{
+  "name": "Tidewater blue",
+  "theme": "tidewater",
+  "font": "Iosevka Nerd Font Mono",
+  "ui_font": "Iosevka Nerd Font",
+  "wallpaper": {
+    "path": "~/Pictures/wallpapers/found/ocean-moon-valley.jpg",
+    "blur": 0.0,
+    "glass": "tidewater"
+  }
+}
