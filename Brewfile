@@ -31,6 +31,7 @@ brew "tmuxinator"
 brew "gh"                    # GitHub CLI
 brew "lazygit"               # alias: lg
 brew "lazydocker"            # alias: ld
+brew "lastpass-cli"          # lpass: the docked browser fills logins with it (Cmd+\)
 
 
 # Languages & runtimes
