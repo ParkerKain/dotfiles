@@ -256,5 +256,6 @@
     12,
     16
   ],
-  "toast": "parker-toast"
+  "toast": "parker-toast",
+  "link_handlers": ["browser"]
 }

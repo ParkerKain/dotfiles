@@ -8,7 +8,7 @@ Usage:
   frost.py --relayout         rebuild the Frosted layout from Parker, keeping its background
   frost.py ... --theme NAME   tint the glass from themes/NAME.json (kept for later runs; "none" for Rose Pine)
   frost.py --list             wallpapers in ~/Pictures/wallpapers (or ~/Wallpapers)
-  frost.py --thumbs           rebuild the wallpaper picker's thumbnails and index (Cmd+Shift+B)
+  frost.py --thumbs           rebuild the wallpaper picker's thumbnails and index (Cmd+Option+B)
 
 The Frosted layout is rebuilt from this machine's installed Parker layout on every run, so
 it keeps up with Parker's blocks (and the panels this machine has) and only differs in look.

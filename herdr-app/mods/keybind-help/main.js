@@ -6,6 +6,7 @@ import { appHome, closeOverlay, props, readTextFile, theme, window } from "herdr
 const GROUPS = [
   ["Launchers", [
     ["mod.open:keybind-help", "My shortcuts"],
+    ["mod.open:browser", "Browser"],
     ["mod.open:wallpaper", "Wallpaper picker"],
     ["mod.open:music", "Music controls"],
     ["mod.open:session-launcher", "Session launcher"],
