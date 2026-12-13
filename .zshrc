@@ -33,6 +33,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # Bat theming
 export BAT_THEME="Catppuccin Mocha"
+# LastPass CLI stays unlocked until logout or restart, not for one hour (the docked browser fills logins with it).
+export LPASS_AGENT_TIMEOUT=0
 
 # Set up Starship
 eval "$(starship init zsh)"
