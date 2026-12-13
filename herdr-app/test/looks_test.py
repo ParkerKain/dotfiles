@@ -32,8 +32,8 @@ class LooksTest(unittest.TestCase):
         orders = [x["order"] for x in self.looks if "order" in x]
         self.assertEqual(len(orders), len(set(orders)))
 
-    def test_terafox_and_rose_pine_keep_keys_1_and_2(self):
-        self.assertEqual([x["slug"] for x in self.looks[:2]], ["terafox-green", "rose-pine-original"])
+    def test_rose_pine_and_terafox_keep_keys_1_and_2(self):
+        self.assertEqual([x["slug"] for x in self.looks[:2]], ["rose-pine-original", "terafox-green"])
 
     def test_horizon_themes_pass_their_checks(self):
         run = subprocess.run([sys.executable, str(ROOT / "themes/horizons.py"), "--check"], capture_output=True, text=True)

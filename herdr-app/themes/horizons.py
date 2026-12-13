@@ -21,7 +21,7 @@ THEMES = {
     # Orange sunset over a wine-black cliff (found/ember-cliff-sunset).
     "ember": {
         "background": "#1c1013", "foreground": "#f4e4da", "selection": "#4a2520", "cursor": "#ff7a45",
-        "ansi": ["#2b1a1d", "#f2666a", "#a8cc7c", "#f5b956", "#82abdb", "#dc8fbd", "#74c6be", "#e6d6cc",
+        "ansi": ["#33201f", "#f2666a", "#a8cc7c", "#f5b956", "#82abdb", "#dc8fbd", "#74c6be", "#e6d6cc",
                  "#8c7470", "#ff8a85", "#c2e09c", "#fad084", "#a4c3e8", "#e9acd0", "#98dcd4", "#fbf3ee"],
         "colors": {"chrome": "#150b0e", "canvas": "#10080a", "surface": "#24161a", "accent": "#ff7a45",
                    "accent_foreground": "#1e0904", "border": "#35211f", "selected": "#3e2321",
@@ -45,8 +45,8 @@ THEMES = {
                    "accent_foreground": "#1d1504", "border": "#26313a", "selected": "#2a3a44",
                    "hover": "#1b252d", "muted": "#a6b0b4", "dim": "#76858e"},
     },
-    # Violet dusk over pink peaks, fire tower and waterfall (found/twilight-violet-peaks).
-    "violet-hour": {
+    # Violet sky over magenta peaks, a moon and a still lake (found/magenta-lake-moon).
+    "violet-dusk": {
         "background": "#16112b", "foreground": "#e8e0f6", "selection": "#382b62", "cursor": "#b591ff",
         "ansi": ["#2b2250", "#f27c9b", "#8fd7a9", "#f0c987", "#84a8f6", "#e08ce0", "#74d2e2", "#d6cee8",
                  "#726893", "#ff9cb5", "#aee7c3", "#f6d9a6", "#a7c2fb", "#ecaeec", "#9be3ef", "#f5f1fc"],
@@ -56,12 +56,12 @@ THEMES = {
     },
     # Crimson peaks and a white moon over a dark valley (found/red-peaks-moon).
     "maple": {
-        "background": "#15191e", "foreground": "#ece4df", "selection": "#40292b", "cursor": "#ff6290",
-        "ansi": ["#22272d", "#f7737a", "#99c98a", "#efb75c", "#7eaad6", "#d491c6", "#6cc3c2", "#dcd4cf",
-                 "#727c86", "#ff878d", "#b6dca8", "#f7cd85", "#a0c3e8", "#e3b0d8", "#94d8d7", "#f8f3f0"],
-        "colors": {"chrome": "#101317", "canvas": "#0c0f12", "surface": "#1b2026", "accent": "#ff6290",
-                   "accent_foreground": "#1d0507", "border": "#2a3037", "selected": "#36282b",
-                   "hover": "#1e2329", "muted": "#a8a7ab", "dim": "#7a838d"},
+        "background": "#1a1619", "foreground": "#ece4df", "selection": "#43292e", "cursor": "#ff6290",
+        "ansi": ["#2a2226", "#f7737a", "#99c98a", "#efb75c", "#7eaad6", "#d491c6", "#6cc3c2", "#dcd4cf",
+                 "#88929c", "#ff878d", "#b6dca8", "#f7cd85", "#a0c3e8", "#e3b0d8", "#94d8d7", "#f8f3f0"],
+        "colors": {"chrome": "#141114", "canvas": "#0f0c0f", "surface": "#211b1f", "accent": "#ff6290",
+                   "accent_foreground": "#1d0507", "border": "#332a2f", "selected": "#3d2a30",
+                   "hover": "#241e22", "muted": "#ada4a8", "dim": "#8a8389"},
     },
     # A snow and ice peak rising from a deep blue sea (found/glacier-iceberg-peak).
     "glacier": {
@@ -99,9 +99,11 @@ def main():
             # A lead color is the accent: two themes need accents clearly apart, whatever the ground.
             if da < MIN_LEAD_GAP:
                 problems.append(f"{a} and {b} lead with the same color: accent delta E {da:.1f}, needs {MIN_LEAD_GAP}")
-            # A new ground right on an existing look's ground reads as that look with a new accent.
-            if b in NEIGHBOURS and db < 6:
-                problems.append(f"{a} sits on {b}'s ground: background delta E {db:.1f}, needs 6")
+            # A ground right on another look's ground makes the panes match. An existing look's needs
+            # more room, or the new look reads as that one with a new accent.
+            need = 6 if b in NEIGHBOURS else 4
+            if db < need:
+                problems.append(f"{a} sits on {b}'s ground: background delta E {db:.1f}, needs {need}")
     for p in problems:
         print(p)
     if problems:

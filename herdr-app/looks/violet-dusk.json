@@ -1,12 +1,12 @@
 {
-  "name": "Violet hour",
+  "name": "Violet dusk",
   "order": 6,
-  "theme": "violet-hour",
+  "theme": "violet-dusk",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",
   "wallpaper": {
-    "path": "~/Pictures/wallpapers/found/twilight-violet-peaks.jpg",
+    "path": "~/Pictures/wallpapers/found/magenta-lake-moon.jpg",
     "blur": 0.0,
-    "glass": "violet-hour"
+    "glass": "violet-dusk"
   }
 }
