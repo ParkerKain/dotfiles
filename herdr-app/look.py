@@ -61,12 +61,13 @@ def current():
 
 
 def presets():
+    """The saved looks, by their "order" (the picker's number keys), then by slug for looks without one."""
     out = []
-    for f in sorted(LOOKS.glob("*.json")):
+    for f in LOOKS.glob("*.json"):
         look = read_json(f)
         if look:
             out.append({"slug": f.stem, **look})
-    return out
+    return sorted(out, key=lambda x: (x.get("order", 99), x["slug"]))
 
 
 def apply(slug):

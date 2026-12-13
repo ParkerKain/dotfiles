@@ -1,5 +1,6 @@
 {
   "name": "Dune gold",
+  "order": 4,
   "theme": "dune",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",

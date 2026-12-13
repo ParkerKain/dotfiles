@@ -1,10 +1,11 @@
 {
   "name": "Maple crimson",
+  "order": 5,
   "theme": "maple",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",
   "wallpaper": {
-    "path": "~/Pictures/wallpapers/found/crimson-autumn-ridge.jpg",
+    "path": "~/Pictures/wallpapers/found/red-peaks-moon.jpg",
     "blur": 0.0,
     "glass": "maple"
   }

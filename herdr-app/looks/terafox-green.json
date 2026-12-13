@@ -1,5 +1,6 @@
 {
   "name": "Terafox green",
+  "order": 1,
   "theme": "terafox",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",

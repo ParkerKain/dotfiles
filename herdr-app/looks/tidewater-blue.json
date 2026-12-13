@@ -1,5 +1,6 @@
 {
   "name": "Tidewater blue",
+  "order": 7,
   "theme": "tidewater",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",

@@ -2,7 +2,7 @@
   "background": "#15191e",
   "foreground": "#ece4df",
   "selection": "#40292b",
-  "cursor": "#f7737a",
+  "cursor": "#ff6290",
   "ansi": [
     "#22272d",
     "#f7737a",
@@ -25,7 +25,7 @@
     "chrome": "#101317",
     "canvas": "#0c0f12",
     "surface": "#1b2026",
-    "accent": "#f7737a",
+    "accent": "#ff6290",
     "accent_foreground": "#1d0507",
     "border": "#2a3037",
     "selected": "#36282b",

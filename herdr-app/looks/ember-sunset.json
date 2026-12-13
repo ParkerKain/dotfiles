@@ -1,5 +1,6 @@
 {
   "name": "Ember sunset",
+  "order": 3,
   "theme": "ember",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",

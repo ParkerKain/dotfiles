@@ -1,5 +1,6 @@
 {
   "name": "Violet hour",
+  "order": 6,
   "theme": "violet-hour",
   "font": "Iosevka Nerd Font Mono",
   "ui_font": "Iosevka Nerd Font",
