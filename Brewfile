@@ -32,6 +32,7 @@ brew "gh"                    # GitHub CLI
 brew "lazygit"               # alias: lg
 brew "lazydocker"            # alias: ld
 brew "lastpass-cli"          # lpass: the docked browser fills logins with it (Cmd+\)
+brew "pinentry-mac"          # the password dialog lpass shows when the docked browser signs in
 
 
 # Languages & runtimes
