@@ -1,1 +1,13 @@
-{ "place": "none", "title": "Wallpaper", "overlay": { "width": 800, "height": 580 } }
+{
+  "place": "none",
+  "title": "Wallpaper",
+  "overlay": { "width": 800, "height": 580 },
+  "palette": [
+    {
+      "title": "Wallpaper picker",
+      "command": "mod.open",
+      "args": { "name": "wallpaper" },
+      "words": "wallpaper background image frosted blur picker"
+    }
+  ]
+}

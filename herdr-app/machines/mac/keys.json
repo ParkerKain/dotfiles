@@ -83,7 +83,6 @@
     "ctrl-down": "pane.go:down",
     "cmd-shift-m": "mod.open:demo-mode",
     "cmd-shift-b": "mod.open:browser",
-    "cmd-alt-b": "mod.open:wallpaper",
     "cmd-shift-o": "mod.open:music"
   },
   "layout:Demo": {
@@ -112,7 +111,6 @@
     "cmd-shift-f": "terminal",
     "cmd-shift-k": "terminal",
     "cmd-shift-b": "terminal",
-    "cmd-alt-b": "terminal",
     "cmd-shift-u": "terminal",
     "cmd-shift-o": "terminal",
     "cmd-shift-s": "terminal",
@@ -153,7 +151,6 @@
     "cmd-shift-j": "terminal",
     "cmd-b": "terminal",
     "cmd-shift-b": "terminal",
-    "cmd-alt-b": "terminal",
     "cmd-shift-e": "terminal",
     "cmd-n": "terminal",
     "cmd-shift-o": "terminal"

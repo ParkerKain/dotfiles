@@ -71,12 +71,12 @@ test('Music pill tracks external playback changes without issuing mutations', as
   assert.equal(state.get('music.playback').playback, 'paused');
   assert.equal(mod.musicReading, false);
 });
-test('Demo blocks every work panel shortcut and the wallpaper switcher', () => {
+test('Demo blocks every work panel shortcut and the music controls', () => {
   const keys = JSON.parse(readFileSync(join(root, 'machines/mac/keys.json')));
   for (const [key, action] of Object.entries(keys.global)) {
     // Files and Changes are the two panels Demo shows, so their keys stay live there.
     if (['my-tabs.panel-files', 'my-tabs.panel-changes'].includes(action)) assert.equal(keys['layout:Demo'][key], undefined, key);
-    else if (/^my-tabs.panel-/.test(action) || ['mod.open:wallpaper', 'mod.open:music'].includes(action)) {
+    else if (/^my-tabs.panel-/.test(action) || action === 'mod.open:music') {
       assert.equal(keys['layout:Demo'][key], 'terminal', key);
     }
   }

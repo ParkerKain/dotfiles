@@ -1,4 +1,4 @@
-// wallpaper: Cmd+Option+B popup to pick the image behind the Frosted layout.
+// wallpaper: "Wallpaper picker" in the command palette opens a popup to pick the image behind the Frosted layout.
 // Reads the thumbnails and index that `frost.py --thumbs` writes to mods/wallpaper-thumbs,
 // and applies a pick by running frost.py, then switches to the Frosted layout.
 import { View, div, image } from "gpui-kit";

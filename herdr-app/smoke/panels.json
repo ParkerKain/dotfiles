@@ -18,7 +18,7 @@
       {"keyboard": "look-tryout", "for": 1.5}, {"shot": "open"},
       {"do": "look-tryout.restore", "settle": 0.8}, {"overlay": null}, {"keyboard": "terminal", "for": 1.2}
      ]},
-    {"name": "wallpaper", "mod": "wallpaper", "template": "overlay", "about": "Wallpaper picker (Cmd+Option+B)"},
+    {"name": "wallpaper", "mod": "wallpaper", "template": "overlay", "about": "Wallpaper picker (command palette)"},
     {"name": "music", "mod": "music", "template": "overlay", "about": "Music (Cmd+Shift+O) opens on the player"},
     {"name": "omarchy-session", "mod": "remote-session", "template": "overlay", "churn": false, "about": "New Omarchy session opens with the keyboard while ssh is unreachable"},
 
