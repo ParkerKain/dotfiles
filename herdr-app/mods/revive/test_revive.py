@@ -134,5 +134,62 @@ class ReviveTests(unittest.TestCase):
             self.assertEqual(self.resume_plan("claude", differ, home)["argv"][-1], "matched-id")
 
 
+class TranscriptPreviewTests(unittest.TestCase):
+    SID = "89f1eafb-80f4-4ac0-9ca3-e4b979830b05"
+
+    def claude_file(self, home, records):
+        folder = Path(home) / ".claude/projects/-work"
+        folder.mkdir(parents=True)
+        (folder / f"{self.SID}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def test_claude_transcript_reads_like_the_screen(self):
+        records = [
+            {"type": "user", "isMeta": True, "message": {"content": "meta"}},
+            {"type": "user", "message": {"content": "<command-message>skill</command-message>"}},
+            {"type": "user", "message": {"content": "fix gx<system-reminder>noise</system-reminder>"}},
+            {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "hm"},
+                                                          {"type": "tool_use", "name": "Bash"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+            {"type": "assistant", "isSidechain": True, "message": {"content": [{"type": "text", "text": "sub"}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done\n- merged"}]}},
+        ]
+        with tempfile.TemporaryDirectory() as home, patch.object(revive, "HOME", home):
+            self.claude_file(home, records)
+            self.assertEqual(revive.transcript_preview("claude", self.SID),
+                             ["", "❯ fix gx", "  ⎿ Bash", "", "⏺ Done", "  - merged"])
+
+    def test_codex_transcript(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(revive, "HOME", home):
+            folder = Path(home) / ".codex/sessions/2026/12/14"
+            folder.mkdir(parents=True)
+            records = [
+                {"payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "# AGENTS.md instructions"}]}},
+                {"payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "review it"}]}},
+                {"payload": {"type": "function_call", "name": "shell"}},
+                {"payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Looks fine."}]}},
+            ]
+            (folder / f"rollout-x-{self.SID}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+            self.assertEqual(revive.transcript_preview("codex", self.SID),
+                             ["", "❯ review it", "  ⎿ shell", "", "⏺ Looks fine."])
+
+    def test_session_id_from_exit_stub_and_argv(self):
+        self.assertEqual(revive.screen_session(["Resume this session with:", f"claude --resume {self.SID}"]), self.SID)
+        self.assertEqual(revive.argv_session({"argv": ["claude", "--resume", self.SID]}), self.SID)
+        self.assertIsNone(revive.screen_session(["❯ hello"]))
+
+    def test_blank_screen_uses_transcript_and_full_screen_does_not(self):
+        label = {"agent.session": json.dumps({"id": self.SID, "agent": "claude"})}
+        records = [{"type": "user", "message": {"content": "hello there"}}]
+        with tempfile.TemporaryDirectory() as home, patch.object(revive, "HOME", home):
+            self.claude_file(home, records)
+            for screen, source in [([], "transcript"), ([f"line {i}" for i in range(8)], "screen")]:
+                with self.subTest(source=source):
+                    info = {"labels": label, "argv": ["claude"], "cwd": "/work"}
+                    with patch.object(revive, "hc", lambda *a, info=info: json.dumps(info)), \
+                         patch.object(revive, "read_screen", lambda t, screen=screen: screen):
+                        row = revive.describe({"address": "t1", "agent": "claude"})
+                    self.assertEqual(row["preview_source"], source)
+
+
 if __name__ == "__main__":
     unittest.main()

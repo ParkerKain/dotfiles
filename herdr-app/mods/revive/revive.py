@@ -69,6 +69,11 @@ def describe(term):
     kind = kind_of(term, info, screen)
     if not kind:
         return None
+    preview, source = screen[-60:], "screen"
+    if kind in ("claude", "codex") and len(screen) < MIN_SCREEN:
+        lines = transcript_preview(kind, labeled_session(info, kind) or argv_session(info) or screen_session(screen))
+        if lines:
+            preview, source = lines, "transcript"
     where = term.get("where") or labels.get("where") or ""
     return {
         "address": t,
@@ -82,8 +87,115 @@ def describe(term):
         "parent": term.get("parent"),
         "reason": term.get("reason") or "",
         "finished_ms": info.get("finished_ms") or 0,
-        "preview": screen[-60:],
+        "preview": preview,
+        "preview_source": source,
     }
+
+
+# Claude Code and Codex often leave an empty screen (or only the "Resume this session with"
+# stub) when they exit, so below this many lines the preview comes from the transcript.
+MIN_SCREEN = 5
+TAIL_BYTES = 2_000_000
+PREVIEW_LINES = 60
+LINES_PER_MESSAGE = 10
+SKIP_PROMPT = re.compile(r"^\s*<|^# AGENTS\.md|^You are a Herdr child session")
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def argv_session(info):
+    """The conversation id a revived terminal was launched with (`--resume <id>` or `resume <id>`)."""
+    argv = launch_argv(info)
+    for i, arg in enumerate(argv[:-1]):
+        if arg in ("--resume", "-r", "resume") and re.fullmatch(r"[0-9a-fA-F-]{36}", argv[i + 1]):
+            return argv[i + 1]
+    return None
+
+
+def screen_session(screen):
+    """The id in the exit stub Claude prints ("Resume this session with: claude --resume <id>")."""
+    for line in reversed(screen):
+        if m := re.search(r"(?:--resume|codex resume) ([0-9a-fA-F-]{36})\b", line):
+            return m.group(1)
+    return None
+
+
+def transcript_file(kind, sid):
+    if not sid:
+        return None
+    if kind == "claude":
+        pattern = os.path.join(HOME, ".claude", "projects", "*", sid + ".jsonl")
+    else:
+        pattern = os.path.join(HOME, ".codex", "sessions", "*", "*", "*", f"rollout-*-{sid}.jsonl")
+    found = glob.glob(pattern)
+    return max(found, key=os.path.getmtime) if found else None
+
+
+def tail_records(path):
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        f.seek(max(0, size - TAIL_BYTES))
+        data = f.read().decode("utf-8", errors="replace")
+    lines = data.splitlines()
+    if size > TAIL_BYTES:
+        lines = lines[1:]  # the first line is cut mid-record
+    for line in lines:
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
+def transcript_messages(kind, path):
+    """(role, text) pairs for typed prompts, replies and tool calls, oldest first."""
+    for d in tail_records(path):
+        if kind == "claude":
+            role = d.get("type")
+            if role not in ("user", "assistant") or d.get("isMeta") or d.get("isSidechain"):
+                continue
+            content = (d.get("message") or {}).get("content")
+            parts = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "text":
+                    yield role, part.get("text", "")
+                elif part.get("type") == "tool_use" and role == "assistant":
+                    yield "tool", part.get("name", "")
+        else:
+            p = d.get("payload") or {}
+            if p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+                for part in p.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") in ("input_text", "output_text"):
+                        yield p["role"], part.get("text", "")
+            elif p.get("type") in ("function_call", "custom_tool_call"):
+                yield "tool", p.get("name", "")
+
+
+def transcript_preview(kind, sid):
+    """The last part of a conversation, laid out like the agent's screen."""
+    path = transcript_file(kind, sid)
+    if not path:
+        return []
+    try:
+        messages = list(transcript_messages(kind, path))
+    except OSError:
+        return []
+    out = []
+    for role, text in messages:
+        text = REMINDER.sub("", text).strip()
+        if not text or (role == "user" and SKIP_PROMPT.search(text)):
+            continue
+        if role == "tool":
+            out.append(f"  ⎿ {text}")
+            continue
+        lines = [l.rstrip() for l in text.splitlines() if l.strip()]
+        if len(lines) > LINES_PER_MESSAGE:
+            lines = lines[:LINES_PER_MESSAGE] + ["  …"]
+        mark = "❯ " if role == "user" else "⏺ "
+        out.append("")
+        out.extend([mark + lines[0]] + ["  " + l for l in lines[1:]])
+    return out[-PREVIEW_LINES:] if any(out) else []
 
 
 def cmd_list():

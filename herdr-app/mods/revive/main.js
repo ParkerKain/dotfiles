@@ -1,6 +1,7 @@
 // revive: Cmd+Shift+R popup listing recently killed terminals (newest first) with the
 // last screen of the selected one. Enter brings it back in a new tab: Claude and Codex
-// sessions resume their conversation, shells reopen in their folder. revive.py does
+// sessions resume their conversation, shells reopen in their folder. When an agent left a
+// blank screen, the preview is the end of its transcript instead. revive.py does
 // the lookups (hc for the terminals, ~/.claude and ~/.codex for session ids).
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
@@ -152,7 +153,8 @@ export default class Revive extends View {
       ? v_flex().flex_1().min_w(0).min_h(0).overflow_hidden().gap(8)
         .child(h_flex().items_center().gap(8).text_size(12).text_color(t.muted)
           .child(div().text_color(kindColor[current.kind]).child(KINDS[current.kind]))
-          .child(div().truncate().child(`${current.address} · ${current.cwd.replace(/^\/Users\/[^/]+/, "~")}`)))
+          .child(div().truncate().child(`${current.address} · ${current.cwd.replace(/^\/Users\/[^/]+/, "~")}`))
+          .when(current.preview_source === "transcript", el => el.child(div().flex_none().text_color(t.dim).child("· from transcript"))))
         .child(v_flex().id("preview").flex_1().min_h(0).overflow_y_scroll().justify_end().p(10).rounded(8)
           .bg(t.background).border_1().border_color(t.border)
           .font_family(mono).text_size(11.5).text_color(t.foreground)
