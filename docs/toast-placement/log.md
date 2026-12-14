@@ -8,3 +8,4 @@
 - 2026-12-14: Review round 1 (15 findings): fixed macOS click claim (terminal-notifier -execute), timeouts in the dock plan, one layout file, the drag risk, phone nav, the pill crop and the voice. Rejected "glances lives in dotfiles" because it's in the kit.
 - 2026-12-14: Review round 2 (7 findings): attach the dock to sidebar-lists so it clears the footer, toasts with no timeout persist, browser-draws-it covers the page, and layout fixes. All applied.
 - 2026-12-14: Verified at 1360 px, 390 px (no overflow except the scrolling JSON block) and in the light theme.
+- 2026-12-14: Published https://claude.ai/artifact/MFHXQmBiUjy3m4u9JYmbYx (version 1797256863-0dbd), private.

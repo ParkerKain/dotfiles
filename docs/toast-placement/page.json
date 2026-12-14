@@ -1,0 +1,10 @@
+{
+  "artifact_url": "https://claude.ai/artifact/MFHXQmBiUjy3m4u9JYmbYx",
+  "page_file": "page.html",
+  "data_file": null,
+  "source_file": "page.src.html",
+  "build": "python3 build.py (inlines dock.jpg and pill.jpg into page.html)",
+  "owner_session": { "name": "toast-browser-focus", "started_by": "Parker" },
+  "shared_with": "Private to Parker (owner only).",
+  "created_at": "2026-12-14T14:01:03Z"
+}
