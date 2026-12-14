@@ -1,4 +1,5 @@
 require("config.lazy")
+require("config.herdr_open")
 
 vim.opt.number = true
 vim.opt.autoread = true
