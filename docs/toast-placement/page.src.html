@@ -25,6 +25,7 @@ h3{font-size:19px;margin:0 0 4px;font-weight:600}
 p{margin:0 0 12px;max-width:68ch}
 .lede{font-size:18px;color:var(--muted)}
 .muted{color:var(--muted)}
+pre{background:var(--raised);border-radius:8px;padding:10px 12px;margin:8px 0 0;overflow-x:auto}pre code{background:none;padding:0;overflow-wrap:normal;white-space:pre}
 code{font:500 .88em "JetBrains Mono",ui-monospace,monospace;background:var(--raised);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
 a{color:var(--pine)}
 .hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:center}
@@ -32,7 +33,7 @@ a{color:var(--pine)}
 .verdict{display:inline-flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-weight:600;font-size:15px;margin-bottom:18px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--foam);flex:none}
 nav.scroll{display:flex;gap:18px;white-space:nowrap;padding-block:12px;border-block:1px solid var(--line);font-size:15px}
-nav.scroll a{text-decoration:none;color:var(--muted)}nav.scroll a:hover{color:var(--ink)}
+nav.scroll{overflow-x:auto}nav.scroll a{flex:none;text-decoration:none;color:var(--muted)}nav.scroll a:hover{color:var(--ink)}
 .cause{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:20px}
 @media(max-width:760px){.cause{grid-template-columns:minmax(0,1fr)}}
 .step{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
@@ -97,6 +98,7 @@ tr.rec td:first-child{font-weight:700}
 ol.steps{margin:0;padding-left:22px}ol.steps li{margin-bottom:10px;padding-left:4px}
 .risk{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
 .risk ul{margin:8px 0 0;padding-left:20px}.risk li{margin-bottom:8px;font-size:15px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:center;margin-top:24px}@media(max-width:860px){.pair{grid-template-columns:minmax(0,1fr)}}
 .shots{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;margin-top:20px}
 @media(max-width:760px){.shots{grid-template-columns:minmax(0,1fr)}}
 figure{margin:0}figure img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}
@@ -127,42 +129,45 @@ figcaption{font-size:14px;color:var(--muted);margin-top:8px}
 <section class="band" id="cause">
 <div class="wrap">
 <h2>Why Pick stops working</h2>
-<p>The browser hides itself whenever Herdr reports an overlay, and Herdr counts every toast as one. Focus doesn't come into it.</p>
+<p>The browser hides itself whenever Herdr reports an overlay, and Herdr counts every toast as one. It doesn't matter which pane has the keyboard.</p>
 <div class="cause">
 <div class="step"><b>A toast arrives</b><span>Herdr opens the layout's toast mod (<code>parker-toast</code>) as an overlay in the bottom-right corner.</span></div>
 <div class="step"><b>Status lists it</b><span><code>herdr-app status</code> shows <code>"overlays": ["parker-toast"]</code> for as long as it's up.</span></div>
 <div class="step hit"><b>The browser steps aside</b><span>The browser app reads status ten times a second and treats any overlay as covering it (<code>tools/browser/app/main.js:398</code>).</span></div>
 <div class="step"><b>You see a picture</b><span>The Chromium window hides and the mod draws its last frame, so clicks and Pick land on an image.</span></div>
 </div>
-<p class="muted" style="margin-top:16px">The browser is a separate window laid over the pane, and Herdr draws toasts inside its own window. Where the two overlap, one has to give way. A toast mod can't move itself because Herdr picks the corner. So every fix comes down to one of three things. Draw the notification somewhere the layout owns, send it outside Herdr, or let the page sit over it.</p>
+<div class="pair"><div id="today"></div>
+<p class="muted">The browser is a separate window laid over the pane, and Herdr draws toasts inside its own window. Where the two overlap, one has to give way. Herdr places toasts bottom-right, and a toast mod can't change that. So every fix comes down to one of three things. Draw the notification somewhere the layout owns, send it outside Herdr, or have the browser draw it in its own window. The plainest version of the last one is to let the page sit over the toast, which takes one line but hides any toast over the browser, so it isn't drawn below.</p>
+</div>
 </div>
 </section>
 
 <section class="band dark-band" id="options">
 <div class="wrap">
 <h2>Seven places a notification could go</h2>
-<p>Every option except the last closes the toast overlay at once and draws the notification somewhere else, so the browser never sees a cover. A self-closing toast showed up in 1 of 40,315 back-to-back status polls, which means the browser almost never catches it, and a one-line ignore in the cover check removes even that.</p>
+<p>Each option closes the toast overlay at once and shows the notification somewhere the browser doesn't cover. A relayed toast still opens for an instant. In 40,315 back-to-back status polls, one caught it, and skipping <code>parker-toast</code> in the cover check removes even that.</p>
 <div class="opts" id="opts"></div>
 </div>
 </section>
 
 <section class="band" id="compare">
 <div class="wrap">
-<h2>The dock covers the most for the least work</h2>
-<p>Every option keeps the browser live. The dock and the pill are the cheapest that you still notice and can click, and the dock shows the whole toast.</p>
+<h2>Options side by side</h2>
+<p>Every option keeps the browser live. Inside Herdr, the dock and the pill are the cheapest that you still notice and can click, and the dock shows the whole toast.</p>
 <div class="tbl"><table class="stack"><thead><tr><th>Option</th><th>Where it shows</th><th>You notice it</th><th>Click acts</th><th>History</th><th>Build</th></tr></thead><tbody id="rows"></tbody></table></div>
 </div>
 </section>
 
 <section class="band dark-band" id="plan">
 <div class="wrap">
-<h2>Building the dock is an afternoon</h2>
-<p>The work stays inside <code>parker-toast</code> and two layout files, plus one line in the kit's browser app.</p>
+<h2>Building the dock takes about two hours</h2>
+<p>The work stays inside <code>parker-toast</code> and one layout file, plus one line in the kit's browser app.</p>
 <div class="plan">
 <ol class="steps">
-<li><b>Relay.</b> When <code>parker-toast</code> opens as a toast, it adds the notification to the shared value <code>toasts.items</code> and closes its overlay at once.</li>
-<li><b>Dock.</b> The same mod, placed as a floating block, draws <code>toasts.items</code> as today's cards (source glyph and color, link chip, drain bar, click to act) and draws nothing when the list is empty. It reads <code>placement()</code> to tell which role it has.</li>
-<li><b>Layout.</b> Add <code>"floating": [{"id": "toasts", "content": {"mod": "parker-toast"}, "edge": "bottom", "align": "center"}]</code> to the <code>sidebar</code> node in <code>layouts/Parker.json</code>, then run <code>./frost --relayout</code> so Frosted picks it up.</li>
+<li><b>Relay.</b> When <code>parker-toast</code> opens as a toast, it adds the notification to the shared value <code>toasts.items</code> with an expiry from its <code>timeout</code> (8 seconds when it has none), then closes its overlay at once.</li>
+<li><b>Dock.</b> The same mod, placed as a floating block, draws <code>toasts.items</code> as today's cards (source glyph and color, link chip, drain bar, click to act). It drops a card when it expires or is clicked, and draws nothing when the list is empty. It reads <code>placement()</code> to tell which role it has, and a click in the dock removes the card where today's toast closes its overlay.</li>
+<li><b>Layout.</b> Add a floating block to the <code>sidebar</code> node in <code>layouts/Parker.json</code>, then run <code>frost --relayout</code> to rebuild Frosted from it.<pre><code>"floating": [{"id": "toasts", "content": {"mod": "parker-toast"},
+  "edge": "bottom", "align": "center"}]</code></pre></li>
 <li><b>Browser.</b> Skip <code>parker-toast</code> in the cover check at <code>tools/browser/app/main.js:398</code>, which closes the one-poll gap.</li>
 <li><b>Checks.</b> Change the <code>toast-demo</code> smoke check to expect no overlay and a <code>toasts</code> float, and run it.</li>
 </ol>
@@ -170,8 +175,8 @@ figcaption{font-size:14px;color:var(--muted);margin-top:8px}
 <h3>What to watch</h3>
 <ul>
 <li>A folded sidebar (the rail) is about 76 px wide, too narrow for cards. The dock would switch to glyph-only chips there, or fall back to the tab-bar pill.</li>
-<li>Herdr lets you drag a float anywhere and saves the spot. Dropped over the browser, the dock would sit behind the page.</li>
-<li>While cards show, they cover the sidebar footer (Settings, Add machine).</li>
+<li>Herdr lets you drag a float, and it springs back to the nearest edge and third of the sidebar, so it can't land over the browser.</li>
+<li>While cards show, they cover the sidebar footer (Settings, Add machine). Aligning the dock above the footer, or dragging it to the sidebar's middle, avoids that.</li>
 <li>Demo layouts keep <code>demo-quiet</code>, so nothing changes there.</li>
 <li>Herdr's own update banner isn't a toast and stays where it is.</li>
 </ul>
@@ -184,7 +189,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:8px}
 <div class="wrap">
 <h2>The prototype ran in a test window</h2>
 <p>A throwaway relay mod and two floating blocks ran in a smoke-run window with fake data. Herdr listed both under <code>floats</code>, and <code>overlays</code> stayed empty while three toasts showed.</p>
-<div class="shots">
+<div class="shots" style="align-items:start">
 <figure><img src="__DOCK__" alt="Three notification cards stacked at the bottom of the Herdr sidebar, beside an empty terminal"><figcaption>Sidebar dock. Three demo toasts, no overlay.</figcaption></figure>
 <figure><img src="__PILL__" alt="A single-line notification pill in the middle of the Herdr tab bar reading Artifacts: Toast demo published, plus two more"><figcaption>Tab-bar pill. The newest toast, with a count of the rest.</figcaption></figure>
 </div>
@@ -211,7 +216,7 @@ const opts=[
   w:{side:dockCards,pick:1,alt:"Toasts stacked at the bottom of the sidebar while the browser page stays live"},
   how:"A floating block on the sidebar, bottom edge. Toasts relay into it and stack newest last.",
   gives:"Toasts move from the right edge to the left, and the dock covers the sidebar footer while it shows.",
-  cost:"About two hours. One mod, two layout files, one line in the browser app."},
+  cost:"About two hours. One mod, one layout file, one line in the browser app."},
  {id:"pill",name:"Tab-bar pill",tags:[["Prototyped","proved"]],
   w:{over:`<div class="toast" style="left:46%;top:1.2%;width:24%;height:4.2%;border-radius:999px"><i style="background:${T.fac};width:4%;border-radius:999px 0 0 999px"></i><u style="left:9%;top:38%;height:24%;width:62%"></u></div><div class="badge" style="left:66.4%;top:2.2%">+2</div>`,pick:1,alt:"One-line toast pill centered in the tab bar"},
   how:"A floating block on the tab bar shows the newest toast as one line, with a count of the rest. Click acts, and hover lists them.",
@@ -219,8 +224,8 @@ const opts=[
   cost:"About two hours, the same relay as the dock."},
  {id:"ticker",name:"Status-row ticker",tags:[],
   w:{stat:`<div class="w-gl" style="left:2%;width:5%"></div><div style="left:9%;top:18%;height:64%;width:44%;border-radius:3px;background:#1f3238;border:1px solid ${T.cal}"><div style="left:2%;top:30%;width:3%;height:40%;border-radius:50%;background:${T.cal}"></div><div style="left:8%;top:35%;width:70%;height:30%;border-radius:2px;background:#d9e4e6"></div></div><div class="w-gl" style="right:2%;width:14%"></div>`,pick:1,alt:"A toast running as one line across the status row"},
-  how:"The glances mod gives up its middle for a few seconds and shows the toast as one line in the source's color.",
-  gives:"The status row is 28 px and already full, so the glances blink out while a toast runs. It's the easiest to miss.",
+  how:"The glances mod gives up its half of the status row for a few seconds and shows the toast as one line in the source's color.",
+  gives:"The row is 28 px and already full, so the glances blink out while a toast runs. It's the easiest to miss.",
   cost:"Half a day. It changes the kit's glances mod as well as the toast."},
  {id:"aware",name:"Browser-aware corner",tags:[],
   w:{side:toast(6,80,88,7.2,T.cal),over:`<div class="ghost" style="left:73%;top:80%;width:24%;height:8%"></div><div class="label" style="right:3%;top:73%">corner when no browser</div>`,pick:1,alt:"Toast in the corner normally, moved to the dock while a browser is on screen"},
@@ -233,27 +238,27 @@ const opts=[
   gives:"You only see toasts when you look. Calendar warnings need a louder path, such as a sound.",
   cost:"About a day. A new glance, a new side panel and a history file so the list survives a restart."},
  {id:"mac",name:"macOS Notification Center",tags:[],mac:1,
-  how:"The toast mod hands each notification to macOS and closes. The banner shows at the top right of the screen, outside Herdr.",
-  gives:"Clicks can't run Herdr commands. A plain banner opens Script Editor, and <code>terminal-notifier</code> from the Brewfile can only open a link. Focus modes can also silence it.",
-  cost:"An hour, plus a Brewfile entry for terminal-notifier."},
- {id:"under",name:"Let the page win",tags:[],
-  w:{over:`<div class="ghost" style="left:73%;top:62%;width:24%;height:8%"></div><div class="ghost" style="left:73%;top:72%;width:24%;height:8%"></div><div class="ghost" style="left:73%;top:82%;width:24%;height:8%"></div><div class="label" style="right:3%;top:54%">toasts hidden behind it</div>`,pick:1,alt:"Toasts hidden behind the live browser page"},
-  how:"The browser ignores toast overlays and stays on top. Toasts still show over every other pane and when no browser is open.",
-  gives:"Toasts over the browser are invisible, and so is their click.",
-  cost:"One line in the browser app."}
+  how:"The toast mod hands each notification to <code>terminal-notifier</code> and closes. The banner shows at the top right of the screen, outside Herdr, and a click runs <code>herdr-app do</code> with the toast's action through <code>-execute</code>.",
+  gives:"It looks like every other Mac app, not Herdr. Focus modes can silence it, and terminal-notifier is barely maintained.",
+  cost:"About an hour, plus a Brewfile entry for terminal-notifier."},
+ {id:"inpage",name:"The browser draws it",tags:[],
+  w:{over:`<div class="toast" style="left:73.5%;top:76%;width:23%;height:8.5%;border-color:#c4a7e7"><i style="background:${T.cal}"></i><u style="width:60%"></u><s style="width:72%"></s></div><div class="label" style="right:3%;top:68%">drawn by the browser app</div>`,pick:1,alt:"The toast drawn inside the browser window, over the live page"},
+  how:"While a browser is on screen, the relay sends the toast to the browser app, which draws it in its own window over the page. With no browser showing, the toast stays in the corner.",
+  gives:"Two code paths draw toasts, one in Herdr and one in Electron, so they can drift apart in look and behavior.",
+  cost:"About a day, across the toast mod and the kit's browser app."}
 ];
 const macWin=()=>`<div class="mac" role="img" aria-label="macOS banner at the top right of the screen, outside the Herdr window"><div class="menubar"></div>${win({pick:1}).replace('class="win"','class="win" style=""')}${toast(78,8,20,10,T.cal,"border-radius:8px")}</div>`;
 document.getElementById("hero").innerHTML=win(opts[0].w);
-document.getElementById("opts").innerHTML=opts.map(o=>`<article class="opt${o.rec?" rec":""}" id="opt-${o.id}"><header><h3>${o.name}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">${o.tags.map(([t,c])=>`<span class="tag ${c}">${t}</span>`).join("")}</div></header>${o.mac?macWin():win(o.w)}<dl class="facts"><dt>How</dt><dd>${o.how}</dd><dt>Gives up</dt><dd>${o.gives}</dd><dt>Build</dt><dd>${o.cost}</dd></dl></article>`).join("")
- +`<article class="opt"><header><h3>Today, for reference</h3><span class="tag">The problem</span></header>${win({over:[0,1,2].map(i=>toast(73,62+i*10,24,8.5,[T.art,T.fac,T.cal][i])).join(""),still:1,alt:"Today: corner toasts over the browser, which shows a still picture"})}<dl class="facts"><dt>What happens</dt><dd>Toasts stack bottom-right over the browser, and the page turns into a still picture until the last one leaves.</dd></dl></article>`;
+document.getElementById("today").innerHTML=`<article class="opt"><header><h3>Today</h3><span class="tag">The problem</span></header>${win({over:[0,1,2].map(i=>toast(73,62+i*10,24,8.5,[T.art,T.fac,T.cal][i])).join(""),still:1,alt:"Today: corner toasts over the browser, which shows a still picture"})}<dl class="facts"><dt>What happens</dt><dd>Toasts stack bottom-right over the browser, and the page turns into a still picture until the last one leaves.</dd></dl></article>`;
+document.getElementById("opts").innerHTML=opts.map(o=>`<article class="opt${o.rec?" rec":""}" id="opt-${o.id}"><header><h3>${o.name}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">${o.tags.map(([t,c])=>`<span class="tag ${c}">${t}</span>`).join("")}</div></header>${o.mac?macWin():win(o.w)}<dl class="facts"><dt>How</dt><dd>${o.how}</dd><dt>Gives up</dt><dd>${o.gives}</dd><dt>Build</dt><dd>${o.cost}</dd></dl></article>`).join("");
 const rows=[
  ["Sidebar dock","Bottom of the sidebar","Yes","Yes","No","2 hours",1],
  ["Tab-bar pill","Middle of the tab bar","Yes","Yes","Hover list","2 hours"],
  ["Status-row ticker","Status row","Easy to miss","Yes","No","Half a day"],
  ["Browser-aware corner","Corner, or the dock","Yes","Yes","No","Half a day"],
  ["Quiet inbox","Bell glance and panel","Only when you look","Yes, from the panel","Yes","A day"],
- ["macOS Notification Center","Top right of the screen","Yes","Links only","In macOS","An hour"],
- ["Let the page win","Corner, behind the page","Not over the browser","Not over the browser","No","One line"]
+ ["macOS Notification Center","Top right of the screen","Yes","Yes, through a shell command","In macOS","An hour"],
+ ["The browser draws it","Over the page, or the corner","Yes","Yes","No","A day"]
 ];
 document.getElementById("rows").innerHTML=rows.map(r=>`<tr${r[6]?' class="rec"':""}><td>${r[0]}</td><td>${r[1]}</td>${r.slice(2,5).map(v=>`<td class="${/^(Yes|Hover|In macOS)/.test(v)?"y":"n"}">${v}</td>`).join("")}<td>${r[5]}</td></tr>`).join("");
 }
