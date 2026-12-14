@@ -118,6 +118,9 @@ export default class ParkerToast extends View {
     if (checking()) return;
     const p = props() ?? {};
     if (p.host) {
+      // Agent notifications glow in the sidebar now, so any left in the line from before go.
+      const items = itemsOf(shared(ITEMS)), kept = items.filter(n => !agentOf(n));
+      if (kept.length !== items.length) setShared(ITEMS, kept);
       // The line drops items whose timeout ran out.
       cx.timer.every(500, () => {
         const items = itemsOf(shared(ITEMS)), left = live(items);

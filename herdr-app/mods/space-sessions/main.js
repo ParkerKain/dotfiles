@@ -391,9 +391,9 @@ export default class SpaceSessions extends View {
     if (!glow) return el;
     const color = blocked ? t.blocked : t.done, b = beat(glow.at);
     return el.relative()
-      .child(div().id(`glow-${key}`).absolute().inset_0().bg(tint(color, "3a"))
-        .opacity(b === null ? 0.6 : b ? 1 : 0.2).transition("opacity", { duration: 360, easing: "ease-in-out" }))
-      .child(div().absolute().left(0).top(0).bottom(0).w(2).bg(color));
+      .child(div().id(`glow-${key}`).absolute().inset_0().bg(tint(color, "66"))
+        .opacity(b === null ? 0.5 : b ? 1 : 0.15).transition("opacity", { duration: 360, easing: "ease-in-out" }))
+      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(color));
   }
 
   // shared("agents.waiting") for other mods: { count, blocked, agents }. Written only when it
