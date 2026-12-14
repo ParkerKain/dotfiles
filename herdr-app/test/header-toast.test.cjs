@@ -59,20 +59,26 @@ test('pane header renders during a Herdr check and for a pane it cannot find', (
   header({setup: m => { m.me = () => undefined; }});
 });
 
-function toast(props, {setup, platform = 'macos'} = {}) {
-  const ids = [], tips = [], notes = [], closed = [];
+// Parker's layout with its toast hosts (floating parker-toast blocks) taken out.
+function withoutHosts() {
+  const strip = node => { delete node.floating; (node.children ?? []).forEach(strip); return node; };
+  return strip(layout('Parker'));
+}
+
+function toast(props, {setup, platform = 'macos', tree = withoutHosts(), store = {}} = {}) {
+  const ids = [], tips = [], notes = [], closed = [], timers = [];
   const el = () => element(tips, ids);
   const context = loadMod(root, 'parker-toast', {View: class {}, div: el, image: el, v_flex: el, h_flex: el,
     checking: () => false, closeOverlay: id => closed.push(id), exec: async () => ({code: 0}), home: () => '/h',
-    layout: () => layout('Parker'), nextCommand: never, notify: n => notes.push(n), props: () => props,
-    run: () => {}, settings: () => ({zoom: 1}), setShared: () => {}, theme: () => theme,
-    appWindow: () => ({platform})});
+    layout: () => tree, nextCommand: never, notify: n => notes.push(n), props: () => props,
+    run: () => {}, settings: () => ({zoom: 1}), shared: k => store[k] ?? null, setShared: (k, v) => { store[k] = v; },
+    theme: () => theme, appWindow: () => ({platform})});
   const mod = new context.Mod();
-  const c = cx();
+  const c = {...cx(), timer: {after() {}, every: (_ms, fn) => timers.push(fn)}};
   mod.init({}, c);
   setup?.(mod);
-  mod.render(c);
-  return {ids, tips, notes, closed};
+  const view = mod.render(c);
+  return {ids, tips, notes, closed, store, timers, view};
 }
 
 test('toast renders a plain notification at each level', () => {
@@ -100,4 +106,59 @@ test('toast opened with no notification posts the demo and closes itself', () =>
   const {notes, closed} = toast({overlay: 'o1'});
   assert.equal(notes.length, 3);
   assert.deepEqual(closed, ['o1']);
+});
+
+test('Parker\'s layout has a dock and a pill toast host', () => {
+  const {hostsIn} = loadMod(root, 'parker-toast', {View: class {}});
+  assert.deepEqual([...hostsIn(layout('Parker'))], ['dock', 'pill']);
+});
+
+test('with a host in the layout, a toast hands its notification over and closes at once', () => {
+  const store = {};
+  const {closed, ids} = toast({title: 'Saved', body: 'b', timeout: 5000, overlay: 'o1'}, {tree: layout('Parker'), store});
+  assert.deepEqual(closed, ['o1']);
+  assert.equal(store['toast.items'].length, 1);
+  assert.equal(store['toast.items'][0].title, 'Saved');
+  assert.equal(store['toast.items'][0].overlay, undefined);
+  assert.ok(!ids.includes('toast'));
+});
+
+test('a host under a hidden node does not count, so the classic toast shows', () => {
+  const tree = layout('Parker');
+  const hide = node => { if (node.id === 'sidebar' || node.id === 'tabs') node.hidden = true; (node.children ?? []).forEach(hide); };
+  hide(tree);
+  const {closed, ids} = toast({title: 'Saved', overlay: 'o1'}, {tree});
+  assert.deepEqual(closed, []);
+  assert.ok(ids.includes('toast'));
+});
+
+const sample = now => [
+  {id: 'a', at: now, title: 'Calendar: Discovery 1 starts in 5 min', body: 'MLT https://zoom.us/j/1', timeout: 12000},
+  {id: 'b', at: now, title: 'Factory: question on OPS-412', body: 'Audit trail?', level: 'warning'},
+  {id: 'c', at: now, body: 'omarchy needs login; run hc machine login omarchy'},
+];
+
+test('the dock and the pill render their items, and nothing when empty', () => {
+  const store = {'toast.items': sample(Date.now())};
+  const dock = toast({host: 'dock'}, {tree: layout('Parker'), store});
+  assert.ok(['toast-dock', 'toast-dock-a', 'toast-dock-b', 'toast-dock-c'].every(id => dock.ids.includes(id)));
+  const pill = toast({host: 'pill'}, {tree: layout('Parker'), store});
+  assert.ok(pill.ids.includes('toast-pill') && pill.ids.includes('toast-pill-more'));
+  assert.deepEqual(toast({host: 'dock'}, {tree: layout('Parker')}).ids, []);
+});
+
+test('the dock draws glyph badges when the sidebar is folded', () => {
+  const tree = layout('Parker');
+  const fold = node => { if (node.id === 'sidebar') node.size = {px: 76}; (node.children ?? []).forEach(fold); };
+  fold(tree);
+  const {ids} = toast({host: 'dock'}, {tree, store: {'toast.items': sample(Date.now())}});
+  assert.ok(ids.includes('toast-dock-a'));
+});
+
+test('a host drops items whose timeout ran out and keeps ones with no timeout', () => {
+  const now = Date.now();
+  const store = {'toast.items': [{id: 'old', at: now - 20000, timeout: 5000}, {id: 'keep', at: now - 20000}]};
+  const {timers} = toast({host: 'pill'}, {tree: layout('Parker'), store});
+  timers.forEach(fn => fn());
+  assert.deepEqual([...store['toast.items'].map(n => n.id)], ['keep']);
 });

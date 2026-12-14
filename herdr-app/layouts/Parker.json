@@ -32,6 +32,19 @@
                 "mod": "space-sessions"
               }
             }
+          ],
+          "floating": [
+            {
+              "id": "toast-dock",
+              "content": {
+                "mod": "parker-toast",
+                "props": {
+                  "host": "dock"
+                }
+              },
+              "edge": "bottom",
+              "align": "center"
+            }
           ]
         },
         {
@@ -69,7 +82,20 @@
           "size": {
             "px": 42
           },
-          "window_drag": true
+          "window_drag": true,
+          "floating": [
+            {
+              "id": "toast-pill",
+              "content": {
+                "mod": "parker-toast",
+                "props": {
+                  "host": "pill"
+                }
+              },
+              "edge": "top",
+              "align": "center"
+            }
+          ]
         },
         {
           "id": "day-strip",
