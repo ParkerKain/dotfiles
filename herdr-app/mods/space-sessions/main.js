@@ -23,6 +23,7 @@ import { agents, spaces, panes, focused, layout, theme, run, hc, exec, home, pro
 import { SAMPLE_SPACES, SAMPLE_AGENTS, summary, ownerTabs, sidebarTabOrder } from "./model.js";
 import { find } from "./layout.js";
 import { labels } from "./labels.js";
+import { AGENTS, beat, glowsOf, newest, pulsing, toClear } from "./glow.js";
 import { nextWaiting, waitingAgents, isDelegatedChild } from "./waiting.js";
 import { waitingRule, kidStatuses, waitState, settleLabel, dotFor, tabSettled, snoozeLabel, unreadLabel, unreadToClear, waitingSummary, settledTurn, SETTLED, SNOOZED, UNREAD } from "./settle.js";
 
@@ -99,6 +100,8 @@ export default class SpaceSessions extends View {
     // hidden sidebar (Cmd+B) isn't rendered, so unread marks and agents.waiting also update here.
     if (!this.sample) cx.timer.every(60 * 1000, cx => cx.notify());
     if (!this.sample) cx.timer.every(1000, () => this.tickWaiting());
+    // A new agent glow pulses for a moment: redraw while one is pulsing.
+    if (!this.sample) cx.timer.every(200, cx => { if (pulsing(glowsOf(shared(AGENTS)))) cx.notify(); });
     if (!this.sample && !showcase()) {
       this.loadTasks(cx);
       cx.timer.every(TASK_EVERY, cx => this.loadTasks(cx));
@@ -370,6 +373,29 @@ export default class SpaceSessions extends View {
       this.writeLabel(address, UNREAD, "").finally(() => this.clearingUnread.delete(address));
     }
   }
+  // Agent glows (glow.js) still showing. Drops the one you're looking at and any whose agent is gone.
+  trackGlows(allAgents, list) {
+    // A Herdr check draws the sample sidebar with sampleGlows (tests set it) in place of shared state.
+    const glows = glowsOf(this.sample ? this.sampleGlows : shared(AGENTS));
+    if (this.sample || !Object.keys(glows).length) return glows;
+    const clear = toClear(glows, this.agentInView(list)?.address ?? null, new Set(allAgents.map(a => a.address)));
+    if (!clear.length) return glows;
+    const left = { ...glows };
+    for (const a of clear) delete left[a];
+    setShared(AGENTS, left);
+    return left;
+  }
+
+  // A glow behind a row: a wash of the color that beats while new, then holds, and a bar on the left.
+  glowOn(el, t, key, glow, blocked) {
+    if (!glow) return el;
+    const color = blocked ? t.blocked : t.done, b = beat(glow.at);
+    return el.relative()
+      .child(div().id(`glow-${key}`).absolute().inset_0().bg(tint(color, "3a"))
+        .opacity(b === null ? 0.6 : b ? 1 : 0.2).transition("opacity", { duration: 360, easing: "ease-in-out" }))
+      .child(div().absolute().left(0).top(0).bottom(0).w(2).bg(color));
+  }
+
   // shared("agents.waiting") for other mods: { count, blocked, agents }. Written only when it
   // changes. Showcase sees only shown agents, and the sample isn't real, so neither writes it.
   publishWaiting(ordered, cores, states, list) {
@@ -504,6 +530,7 @@ export default class SpaceSessions extends View {
     const cores = new Map(list.map(c => [c.address, c]));
     this.trackUnread(states, list);
     this.publishWaiting(ordered, cores, states, list);
+    const glows = this.trackGlows(allAgents, list);
     const shown = all.filter(s => !multi || !this.collapsedMachines.has(this.machineKey(s)));
     const grouped = true;
     // agent.select and other built-in navigation use the sidebar order too.
@@ -531,7 +558,10 @@ export default class SpaceSessions extends View {
       const count = space.tabs?.length ?? 0;
       const busy = details.counts.blocked ? `${details.counts.blocked} needs you`
         : details.counts.working ? `${details.counts.working} working` : "";
-      const heading = h_flex().id(`pick-${space.id}`).gap(5).items_center().px(5).py(4)
+      const spaceAgents = allAgents.filter(a => a.space === space.id || (space.tabs ?? []).some(x => x.id === a.tab));
+      const spaceGlow = expanded ? null : newest(glows, spaceAgents.map(a => a.address));
+      const heading = h_flex().id(`pick-${space.id}`).gap(5).items_center().px(5).py(4).rounded(5)
+        .when(Boolean(spaceGlow), el => this.glowOn(el, t, `space-${space.id}`, spaceGlow, spaceAgents.some(a => a.status === "blocked")))
         .cursor_pointer().on_click((_e, cx) => { if (p) { this.pick("space", space.id); cx.notify(); } else this.act("space.select", {id:space.id}); })
         .on_mouse_down("right", (_e,cx) => {cx.stop_propagation();if(!this.sample&&!showcase())openOverlay({mod:"menu",kind:"popup",width:200,height:260,props:{tab:"space",target:{id:space.id}}});})
         .child(div().id(`fold-${space.id}`).w(16).h(18).flex_none().flex().items_center().justify_center().rounded(4)
@@ -574,12 +604,14 @@ export default class SpaceSessions extends View {
           .on_mouse_down("left", (_e,cx) => cx.stop_propagation())
           .on_click((_e,cx) => {cx.stop_propagation();this.revealTask(task.key);})
           .child(div().flex_1().min_w(0).truncate().child(`▸ ${task.title}`));
+        const glow = newest(glows, tabAgents.map(a => a.address));
         const row = v_flex().id(`session-${tab.id}`).gap(1).px(8).py(4).rounded(0)
           .cursor_pointer().hover(s => s.bg(t.hover))
           .on_click((_e, cx) => { if (p) { if (spaceShown) { this.pick("tab", tab.id); cx.notify(); } } else this.act("tab.select", {id:tab.id}); })
           .opacity(tabShown ? 1 : 0.45)
           .on_mouse_down("right", (_e,cx) => {cx.stop_propagation();if(!this.sample&&!showcase())openOverlay({mod:"menu",kind:"popup",width:200,props:{tab:"tab",target:{id:tab.id,space:space.id}}});})
           .bg(selected ? t.selected : "#00000000")
+          .when(Boolean(glow), el => this.glowOn(el, t, tab.id, glow, tabAgents.some(a => a.status === "blocked")))
           .child(line)
           .when(Boolean(taskLine), el => el.child(taskLine));
         const paneRows = tabAgents.length > 1 ? tabAgents.map(agent => this.renderAgentRow(t, agent, space, tab, states.get(agent.address))) : [];

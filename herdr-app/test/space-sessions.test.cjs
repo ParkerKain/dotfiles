@@ -76,3 +76,16 @@ test('next and prev agent step through sidebar order from the focused pane and w
  mod.stepAgent(1);assert.equal(JSON.stringify(acts.at(-1)),'["pane.focus",{"pane":"pc"}]');
  mod.stepAgent(-1);assert.equal(JSON.stringify(acts.at(-1)),'["pane.focus",{"pane":"po"}]');
 });
+test('an agent notification glows on its tab row, and on the space heading when the space is collapsed',()=>{
+ const {mod,cx,ids}=setup();mod.sampleGlows={'sample-builder':{at:Date.now(),level:'warning',title:'needs you'}};
+ mod.renderSpaces({});assert.ok(ids.includes('glow-builder'));assert.ok(!ids.includes('glow-design'));
+ const second=setup();second.mod.sampleGlows={'sample-mods':{at:Date.now()}};second.mod.toggleSpace('herdr',second.cx);second.mod.renderSpaces({});
+ assert.ok(second.ids.includes('glow-space-herdr'));
+});
+test('a glow beats while new, then holds, and clears for the agent in view or a gone agent',()=>{
+ const ctx={};vm.runInNewContext(fs.readFileSync(path.join(folder,'glow.js'),'utf8').replace(/^export /gm,'')+'\nthis.beat=beat;this.toClear=toClear;this.pulsing=pulsing;',ctx);
+ const now=1e6;
+ assert.equal(ctx.beat(now,now),true);assert.equal(ctx.beat(now-500,now),false);assert.equal(ctx.beat(now-5000,now),null);
+ assert.equal(ctx.pulsing({a:{at:now-100}},now),true);assert.equal(ctx.pulsing({a:{at:now-9000}},now),false);
+ assert.deepEqual([...ctx.toClear({a:{},b:{},c:{}},'a',new Set(['a','b']))],['a','c']);
+});

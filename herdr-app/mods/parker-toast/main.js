@@ -11,16 +11,16 @@
 // Opened with no notification (the palette's "Toast demo" runs
 // mod.open {name: "parker-toast"}), it posts three sample toasts and closes itself.
 //
-// When the layout has a toast host (a floating block of this mod with a `host` prop, see
-// hosts.js), the toast hands its notification to the host and closes at once, so no
-// overlay stays open over the docked browser. The same mod draws the hosts: "dock"
-// stacks cards at the bottom of the sidebar, "pill" shows the newest one in the tab bar.
+// When the layout has a toast line (a block of this mod with props {host: "line"}, see
+// hosts.js), no toast stays open over the docked browser. The toast closes its overlay at
+// once: an agent's notification lights up its row in the Spaces sidebar, and anything else
+// shows as one line in the status row, drawn by this same mod.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { checking, closeOverlay, exec, home, layout, nextCommand, notify, props, run, settings, setShared, shared, theme, window as appWindow } from "herdr";
+import { agents, checking, closeOverlay, exec, home, layout, nextCommand, notify, props, run, settings, setShared, shared, theme, window as appWindow } from "herdr";
 import { alpha } from "./color.js";
 import { find } from "./layout.js";
-import { ITEMS, MAX_ITEMS, hostsIn, itemsOf, live, toItem } from "./hosts.js";
+import { AGENTS, ITEMS, MAX_ITEMS, agentOf, hostsIn, itemsOf, live, shows, toItem } from "./hosts.js";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 const BAR_H = 3;
@@ -85,6 +85,12 @@ function openPanel(id) {
 const openLink = url => exec(appWindow()?.platform === "linux" ? "xdg-open" : "open", [url]).catch(() => null);
 
 export function postDemo() {
+  // An agent's notification, the way Herdr posts one, for an agent you aren't looking at.
+  const agent = (typeof agents === "function" ? agents() ?? [] : []).find(a => !a.focused && a.address);
+  if (agent) notify({
+    title: `${agent.pane_name || agent.title || agent.program?.name || "An agent"} needs you (sample)`,
+    level: "warning", action: { name: "agent.focus", args: { terminal: agent.address } },
+  });
   notify({
     title: "Calendar: Discovery 1 starts in 5 min",
     body: "MLT · 10:30 to 11:30 (sample) https://zoom.us/j/1234567890",
@@ -108,11 +114,11 @@ export default class ParkerToast extends View {
     this.arrived = false;   // phase flag: first frame draws the "before" values, then motion runs
     this.draining = false;
     this.width = 0;
-    this.seen = new Map();  // host item id -> remaining drain ms once its first frame is drawn
+    this.seen = new Set();  // line item ids already drawn once (their arrival flash has run)
     if (checking()) return;
     const p = props() ?? {};
     if (p.host) {
-      // A host drops items whose timeout ran out. Both hosts may prune, which is harmless.
+      // The line drops items whose timeout ran out.
       cx.timer.every(500, () => {
         const items = itemsOf(shared(ITEMS)), left = live(items);
         if (left.length !== items.length) setShared(ITEMS, left);
@@ -125,9 +131,16 @@ export default class ParkerToast extends View {
       closeOverlay(p.overlay);
       return;
     }
-    // A host in the layout shows it instead: hand it over and close the overlay now.
-    if (p.overlay && hostsIn(layout()).length) {
-      setShared(ITEMS, [...live(itemsOf(shared(ITEMS))), toItem(p)].slice(-MAX_ITEMS));
+    // With a toast line in the layout, nothing pops up: hand the notification over and close now.
+    const tree = layout();
+    if (p.overlay && hostsIn(tree).includes("line")) {
+      const terminal = agentOf(p);
+      if (terminal && shows(tree, "space-sessions")) {
+        const glows = shared(AGENTS) && typeof shared(AGENTS) === "object" ? shared(AGENTS) : {};
+        setShared(AGENTS, { ...glows, [terminal]: { at: Date.now(), level: p.level ?? null, title: p.title ?? "" } });
+      } else {
+        setShared(ITEMS, [...live(itemsOf(shared(ITEMS))), toItem(p)].slice(-MAX_ITEMS));
+      }
       closeOverlay(p.overlay);
       this.relayed = true;
       return;
@@ -231,82 +244,35 @@ export default class ParkerToast extends View {
     go(n, l.source, l.url);
   }
 
-  // Remaining drain time for an item's bar. The first frame draws the bar full with no
-  // transition, then the next frame starts the linear drain over what is left.
-  drain(cx, n) {
-    const timeout = Number(n.timeout) > 0 ? Number(n.timeout) : 0;
-    if (!timeout) return null;
-    if (!this.seen.has(n.id)) {
-      this.seen.set(n.id, null);
-      cx.timer.after(20, cx => { this.seen.set(n.id, Math.max(1, timeout - (Date.now() - n.at))); cx.notify(); });
-    }
-    return this.seen.get(n.id);
-  }
-
   renderHost(cx, host, t) {
     const items = live(itemsOf(shared(ITEMS)));
-    for (const id of this.seen.keys()) if (!items.some(n => n.id === id)) this.seen.delete(id);
-    if (!items.length) return div();
-    return host === "pill" ? this.renderPill(cx, items, t) : this.renderDock(cx, items, t);
+    for (const id of [...this.seen]) if (!items.some(n => n.id === id)) this.seen.delete(id);
+    if (host !== "line" || !items.length) return div().id("toast-line").size_full();
+    return this.renderLine(cx, items, t);
   }
 
-  // The dock: cards stacked at the bottom of the sidebar, newest at the bottom. A folded
-  // sidebar gets a column of glyph badges.
-  renderDock(cx, items, t) {
-    const sidebar = find(layout(), "sidebar")?.size?.px ?? 268;
-    if (sidebar < 160) {
-      return v_flex().id("toast-dock").gap(6).items_center().children(items.slice(-4).map(n => {
-        const l = look(n, t);
-        return div().id(`toast-dock-${n.id}`).size(28).rounded(6).flex().items_center().justify_center()
-          .bg(alpha(l.color, 0.18)).border_1().border_color(alpha(l.color, 0.5)).cursor_pointer()
-          .text_size(13).text_color(l.color).tooltip(l.title)
-          .on_click(() => { this.open(n); dismiss(n.id); })
-          .child(l.s ? l.s.glyph : "•");
-      }));
-    }
-    const w = Math.max(160, Math.min(440, sidebar - 36));
-    return v_flex().id("toast-dock").w(w).gap(6).children(items.slice(-4).map(n => {
-      const l = look(n, t), ms = this.drain(cx, n);
-      return h_flex().id(`toast-dock-${n.id}`).relative().overflow_hidden().w_full()
-        .pl(12).pr(10).py(7).gap(10).items_center().rounded(6).bg(t.raised)
-        .cursor_pointer().hover(st => st.bg(t.hover))
-        .tooltip(l.login ? `Run hc machine login in a terminal` : l.url ? linkLabel(l.url, l.source) : l.s ? `Click to open ${l.s.label}` : "Click to dismiss")
-        .on_click(() => { this.open(n); dismiss(n.id); })
-        .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(l.color))
-        .child(n.icon ? image(n.icon).w(18).h(18).flex_none()
-          : div().flex_none().size(22).rounded(5).bg(alpha(l.color, 0.18)).border_1().border_color(alpha(l.color, 0.5))
-            .flex().items_center().justify_center().text_size(12).text_color(l.color).child(l.s ? l.s.glyph : "•"))
-        .child(v_flex().flex_1().min_w(0).overflow_hidden()
-          .when(Boolean(l.s), el => el.child(div().text_size(9).font_semibold().text_color(alpha(l.color, 0.9)).child(l.s.label.toUpperCase())))
-          .child(div().truncate().text_size(12).font_semibold().text_color(t.foreground).child(l.title))
-          .when(Boolean(l.body), el => el.child(div().truncate().text_size(11).text_color(t.muted).child(l.body))))
-        .when(Boolean(l.url), el => el.child(div().flex_none().px(6).py(2).rounded(4)
-          .bg(alpha(l.color, 0.16)).text_size(10).font_semibold().text_color(l.color).child(linkLabel(l.url, l.source))))
-        .when(Number(n.timeout) > 0, el => el.child(div().absolute().left(0).bottom(0).h(2).bg(alpha(l.color, 0.85))
-          .w(ms === null || ms === undefined ? w : 0)
-          .transition("width", { duration: ms ?? 1, easing: "linear" })));
-    }));
-  }
-
-  // The pill: the newest notification on one line in the tab bar, with a count of the rest.
-  renderPill(cx, items, t) {
-    const n = items[items.length - 1], l = look(n, t), ms = this.drain(cx, n);
-    const pillW = 340;
-    return h_flex().id("toast-pill").relative().overflow_hidden().w(pillW).h(20).px(8).gap(8).items_center()
-      .cursor_pointer().rounded(4).hover(st => st.bg(t.hover))
-      .tooltip(l.body ? `${l.title}: ${l.body}` : l.title)
+  // The status row line: the newest notification on one line, with a count of the rest.
+  // It arrives with a wash of its color that fades out once. Click runs it and dismisses it.
+  renderLine(cx, items, t) {
+    const n = items[items.length - 1], l = look(n, t);
+    const fresh = !this.seen.has(n.id);
+    if (fresh) cx.timer.after(30, cx => { this.seen.add(n.id); cx.notify(); });
+    return h_flex().id("toast-line").relative().overflow_hidden().size_full().px(10).gap(7).items_center()
+      .cursor_pointer().hover(st => st.bg(t.hover))
+      .tooltip(l.login ? "Run hc machine login in a terminal" : l.url ? linkLabel(l.url, l.source) : l.s ? `Click to open ${l.s.label}` : "Click to dismiss")
       .on_click(() => { this.open(n); dismiss(n.id); })
+      .child(div().id(`toast-line-wash-${n.id}`).absolute().inset_0().bg(alpha(l.color, 0.35))
+        .opacity(fresh ? 1 : 0).transition("opacity", { duration: 1200, easing: "ease-out" }))
       .child(div().flex_none().text_size(12).text_color(l.color).child(l.s ? l.s.glyph : "●"))
       .when(Boolean(l.s), el => el.child(div().flex_none().text_size(10).font_semibold().text_color(alpha(l.color, 0.9)).child(l.s.label.toUpperCase())))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(l.title))
-      .when(Boolean(l.url), el => el.child(div().flex_none().px(6).py(1).rounded(4)
+      .child(div().flex_none().max_w(320).truncate().text_size(12).font_semibold().text_color(t.foreground).child(l.title))
+      .when(Boolean(l.body), el => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(l.body)))
+      .when(!l.body, el => el.child(div().flex_1()))
+      .when(Boolean(l.url), el => el.child(div().flex_none().px(6).rounded(4)
         .bg(alpha(l.color, 0.16)).text_size(10).font_semibold().text_color(l.color).child(linkLabel(l.url, l.source))))
-      .when(items.length > 1, el => el.child(div().id("toast-pill-more").flex_none().px(6).py(1).rounded(8).bg(t.raised)
-        .text_size(10).text_color(t.muted).tooltip("Dismiss all").child(`+${items.length - 1}`)
-        .on_click((_e, cx) => { cx.stop_propagation(); setShared(ITEMS, []); })))
-      .when(Number(n.timeout) > 0, el => el.child(div().absolute().left(0).bottom(0).h(2).bg(alpha(l.color, 0.85))
-        .w(ms === null || ms === undefined ? pillW : 0)
-        .transition("width", { duration: ms ?? 1, easing: "linear" })));
+      .when(items.length > 1, el => el.child(div().id("toast-line-more").flex_none().px(6).rounded(8).bg(t.raised)
+        .text_size(10).text_color(t.muted).tooltip(`${items.length - 1} more. Click to dismiss all`).child(`+${items.length - 1}`)
+        .on_click((_e, cx) => { cx.stop_propagation(); setShared(ITEMS, []); })));
   }
 }
 

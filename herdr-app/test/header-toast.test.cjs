@@ -59,9 +59,9 @@ test('pane header renders during a Herdr check and for a pane it cannot find', (
   header({setup: m => { m.me = () => undefined; }});
 });
 
-// Parker's layout with its toast hosts (floating parker-toast blocks) taken out.
+// Parker's layout with its toast line (a parker-toast block) taken out.
 function withoutHosts() {
-  const strip = node => { delete node.floating; (node.children ?? []).forEach(strip); return node; };
+  const strip = node => { node.children = (node.children ?? []).filter(c => c.content?.mod !== 'parker-toast'); node.children.forEach(strip); return node; };
   return strip(layout('Parker'));
 }
 
@@ -108,12 +108,12 @@ test('toast opened with no notification posts the demo and closes itself', () =>
   assert.deepEqual(closed, ['o1']);
 });
 
-test('Parker\'s layout has a dock and a pill toast host', () => {
+test('Parker\'s layout has a toast line in the status row', () => {
   const {hostsIn} = loadMod(root, 'parker-toast', {View: class {}});
-  assert.deepEqual([...hostsIn(layout('Parker'))], ['dock', 'pill']);
+  assert.deepEqual([...hostsIn(layout('Parker'))], ['line']);
 });
 
-test('with a host in the layout, a toast hands its notification over and closes at once', () => {
+test('with a toast line, a notification goes to the line and the toast closes at once', () => {
   const store = {};
   const {closed, ids} = toast({title: 'Saved', body: 'b', timeout: 5000, overlay: 'o1'}, {tree: layout('Parker'), store});
   assert.deepEqual(closed, ['o1']);
@@ -123,9 +123,27 @@ test('with a host in the layout, a toast hands its notification over and closes 
   assert.ok(!ids.includes('toast'));
 });
 
-test('a host under a hidden node does not count, so the classic toast shows', () => {
+test('an agent notification lights up its row instead of the line', () => {
+  const store = {};
+  const {closed} = toast({title: 'claude needs you', level: 'warning', action: {name: 'agent.focus', args: {terminal: 't7'}}, overlay: 'o1'}, {tree: layout('Parker'), store});
+  assert.deepEqual(closed, ['o1']);
+  assert.equal(store['toast.items'], undefined);
+  assert.equal(store['toast.agents'].t7.title, 'claude needs you');
+});
+
+test('with the sidebar hidden, an agent notification goes to the line', () => {
   const tree = layout('Parker');
-  const hide = node => { if (node.id === 'sidebar' || node.id === 'tabs') node.hidden = true; (node.children ?? []).forEach(hide); };
+  const hide = node => { if (node.id === 'sidebar') node.hidden = true; (node.children ?? []).forEach(hide); };
+  hide(tree);
+  const store = {};
+  toast({title: 'claude finished', action: {name: 'agent.focus', args: {terminal: 't7'}}, overlay: 'o1'}, {tree, store});
+  assert.equal(store['toast.items'].length, 1);
+  assert.equal(store['toast.agents'], undefined);
+});
+
+test('with the status row hidden, the classic toast shows', () => {
+  const tree = layout('Parker');
+  const hide = node => { if (node.id === 'status-row') node.hidden = true; (node.children ?? []).forEach(hide); };
   hide(tree);
   const {closed, ids} = toast({title: 'Saved', overlay: 'o1'}, {tree});
   assert.deepEqual(closed, []);
@@ -133,32 +151,23 @@ test('a host under a hidden node does not count, so the classic toast shows', ()
 });
 
 const sample = now => [
-  {id: 'a', at: now, title: 'Calendar: Discovery 1 starts in 5 min', body: 'MLT https://zoom.us/j/1', timeout: 12000},
-  {id: 'b', at: now, title: 'Factory: question on OPS-412', body: 'Audit trail?', level: 'warning'},
-  {id: 'c', at: now, body: 'omarchy needs login; run hc machine login omarchy'},
+  {id: 'a', at: now, title: 'Factory: question on OPS-412', body: 'Audit trail?', level: 'warning'},
+  {id: 'b', at: now, body: 'omarchy needs login; run hc machine login omarchy'},
+  {id: 'c', at: now, title: 'Calendar: Discovery 1 starts in 5 min', body: 'MLT https://zoom.us/j/1', timeout: 12000},
 ];
 
-test('the dock and the pill render their items, and nothing when empty', () => {
-  const store = {'toast.items': sample(Date.now())};
-  const dock = toast({host: 'dock'}, {tree: layout('Parker'), store});
-  assert.ok(['toast-dock', 'toast-dock-a', 'toast-dock-b', 'toast-dock-c'].every(id => dock.ids.includes(id)));
-  const pill = toast({host: 'pill'}, {tree: layout('Parker'), store});
-  assert.ok(pill.ids.includes('toast-pill') && pill.ids.includes('toast-pill-more'));
-  assert.deepEqual(toast({host: 'dock'}, {tree: layout('Parker')}).ids, []);
+test('the line renders the newest item with a count, and an empty block when there is none', () => {
+  const line = toast({host: 'line'}, {tree: layout('Parker'), store: {'toast.items': sample(Date.now())}});
+  assert.ok(['toast-line', 'toast-line-more'].every(id => line.ids.includes(id)));
+  const one = toast({host: 'line'}, {tree: layout('Parker'), store: {'toast.items': sample(Date.now()).slice(1, 2)}});
+  assert.ok(one.ids.includes('toast-line') && !one.ids.includes('toast-line-more'));
+  assert.deepEqual([...toast({host: 'line'}, {tree: layout('Parker')}).ids], ['toast-line']);
 });
 
-test('the dock draws glyph badges when the sidebar is folded', () => {
-  const tree = layout('Parker');
-  const fold = node => { if (node.id === 'sidebar') node.size = {px: 76}; (node.children ?? []).forEach(fold); };
-  fold(tree);
-  const {ids} = toast({host: 'dock'}, {tree, store: {'toast.items': sample(Date.now())}});
-  assert.ok(ids.includes('toast-dock-a'));
-});
-
-test('a host drops items whose timeout ran out and keeps ones with no timeout', () => {
+test('the line drops items whose timeout ran out and keeps errors and ones with no timeout', () => {
   const now = Date.now();
-  const store = {'toast.items': [{id: 'old', at: now - 20000, timeout: 5000}, {id: 'keep', at: now - 20000}]};
-  const {timers} = toast({host: 'pill'}, {tree: layout('Parker'), store});
+  const store = {'toast.items': [{id: 'old', at: now - 20000, timeout: 5000}, {id: 'err', at: now - 20000, timeout: 5000, level: 'error'}, {id: 'keep', at: now - 20000}]};
+  const {timers} = toast({host: 'line'}, {tree: layout('Parker'), store});
   timers.forEach(fn => fn());
-  assert.deepEqual([...store['toast.items'].map(n => n.id)], ['keep']);
+  assert.deepEqual([...store['toast.items'].map(n => n.id)], ['err', 'keep']);
 });
