@@ -9,18 +9,17 @@
 // level dots, fitHeight and the "needs login" copy button.
 //
 // Opened with no notification (the palette's "Toast demo" runs
-// mod.open {name: "parker-toast"}), it posts three sample toasts and closes itself.
+// mod.open {name: "parker-toast"}), it posts a sample agent notification and closes itself.
 //
-// When the layout has a toast line (a block of this mod with props {host: "line"}, see
-// hosts.js), no toast stays open over the docked browser. The toast closes its overlay at
-// once: an agent's notification lights up its row in the Spaces sidebar, and anything else
-// shows as one line in the status row, drawn by this same mod.
+// Nothing pops up (see hosts.js): an agent's notification lights up its row in the Spaces
+// sidebar, and every other notification is dropped. With the sidebar hidden, an agent's
+// notification shows as the toast drawn below.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, checking, closeOverlay, exec, home, layout, nextCommand, notify, props, run, settings, setShared, shared, theme, window as appWindow } from "herdr";
 import { alpha } from "./color.js";
 import { find } from "./layout.js";
-import { AGENTS, ITEMS, MAX_ITEMS, agentOf, hostsIn, itemsOf, live, shows, toItem } from "./hosts.js";
+import { AGENTS, agentOf, shows } from "./hosts.js";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 const BAR_H = 3;
@@ -87,24 +86,9 @@ const openLink = url => exec(appWindow()?.platform === "linux" ? "xdg-open" : "o
 export function postDemo() {
   // An agent's notification, the way Herdr posts one, for an agent you aren't looking at.
   const agent = (typeof agents === "function" ? agents() ?? [] : []).find(a => !a.focused && a.address);
-  if (agent) notify({
-    title: `${agent.pane_name || agent.title || agent.program?.name || "An agent"} needs you (sample)`,
-    level: "warning", action: { name: "agent.focus", args: { terminal: agent.address } },
-  });
   notify({
-    title: "Calendar: Discovery 1 starts in 5 min",
-    body: "MLT · 10:30 to 11:30 (sample) https://zoom.us/j/1234567890",
-    level: "info", timeout: 12000,
-  });
-  notify({
-    title: "Factory: question on OPS-412",
-    body: "Should archived resources keep their audit trail? (sample)",
-    level: "warning", timeout: 10000,
-  });
-  notify({
-    title: "Artifacts: Toast demo published",
-    body: "Private page ready to share https://claude.ai/code/artifacts",
-    level: "success", timeout: 8000,
+    title: `${agent?.pane_name || agent?.title || agent?.program?.name || "An agent"} needs you (sample)`,
+    level: "warning", action: { name: "agent.focus", args: { terminal: agent?.address ?? "sample" } },
   });
 }
 
@@ -114,35 +98,20 @@ export default class ParkerToast extends View {
     this.arrived = false;   // phase flag: first frame draws the "before" values, then motion runs
     this.draining = false;
     this.width = 0;
-    this.seen = new Set();  // line item ids already drawn once (their arrival flash has run)
     if (checking()) return;
     const p = props() ?? {};
-    if (p.host) {
-      // Agent notifications glow in the sidebar now, so any left in the line from before go.
-      const items = itemsOf(shared(ITEMS)), kept = items.filter(n => !agentOf(n));
-      if (kept.length !== items.length) setShared(ITEMS, kept);
-      // The line drops items whose timeout ran out.
-      cx.timer.every(500, () => {
-        const items = itemsOf(shared(ITEMS)), left = live(items);
-        if (left.length !== items.length) setShared(ITEMS, left);
-      });
-      return;
-    }
     // Opened by the palette with no notification: post the demo and close.
     if (!p.title && !p.body && p.overlay) {
       postDemo();
       closeOverlay(p.overlay);
       return;
     }
-    // With a toast line in the layout, nothing pops up: hand the notification over and close now.
-    const tree = layout();
-    if (p.overlay && hostsIn(tree).includes("line")) {
-      const terminal = agentOf(p);
-      if (terminal && shows(tree, "space-sessions")) {
+    // Nothing pops up: an agent's notification glows on its sidebar row, anything else is dropped.
+    const terminal = agentOf(p), tree = layout();
+    if (p.overlay && !(terminal && !shows(tree, "space-sessions"))) {
+      if (terminal) {
         const glows = shared(AGENTS) && typeof shared(AGENTS) === "object" ? shared(AGENTS) : {};
         setShared(AGENTS, { ...glows, [terminal]: { at: Date.now(), level: p.level ?? null, title: p.title ?? "" } });
-      } else {
-        setShared(ITEMS, [...live(itemsOf(shared(ITEMS))), toItem(p)].slice(-MAX_ITEMS));
       }
       closeOverlay(p.overlay);
       this.relayed = true;
@@ -162,7 +131,6 @@ export default class ParkerToast extends View {
   render(cx) {
     const t = theme();
     const p = props() ?? {};
-    if (p.host) return this.renderHost(cx, p.host, t);
     if (this.relayed) return div();
     const zoom = Number(settings()?.zoom) || 1;
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
@@ -240,43 +208,6 @@ export default class ParkerToast extends View {
         .w(this.draining ? 0 : this.width)
         .transition("width", { duration: this.drainMs ?? Math.max(1, timeout), easing: "linear" })));
   }
-
-  open(n) {
-    const l = look(n, theme());
-    if (l.login) return;  // the login item only dismisses; its command is in the tooltip
-    go(n, l.source, l.url);
-  }
-
-  renderHost(cx, host, t) {
-    const items = live(itemsOf(shared(ITEMS)));
-    for (const id of [...this.seen]) if (!items.some(n => n.id === id)) this.seen.delete(id);
-    if (host !== "line" || !items.length) return div().id("toast-line").size_full();
-    return this.renderLine(cx, items, t);
-  }
-
-  // The status row line: the newest notification on one line, with a count of the rest.
-  // It arrives with a wash of its color that fades out once. Click runs it and dismisses it.
-  renderLine(cx, items, t) {
-    const n = items[items.length - 1], l = look(n, t);
-    const fresh = !this.seen.has(n.id);
-    if (fresh) cx.timer.after(30, cx => { this.seen.add(n.id); cx.notify(); });
-    return h_flex().id("toast-line").relative().overflow_hidden().size_full().px(10).gap(7).items_center()
-      .cursor_pointer().hover(st => st.bg(t.hover))
-      .tooltip(l.login ? "Run hc machine login in a terminal" : l.url ? linkLabel(l.url, l.source) : l.s ? `Click to open ${l.s.label}` : "Click to dismiss")
-      .on_click(() => { this.open(n); dismiss(n.id); })
-      .child(div().id(`toast-line-wash-${n.id}`).absolute().inset_0().bg(alpha(l.color, 0.35))
-        .opacity(fresh ? 1 : 0).transition("opacity", { duration: 1200, easing: "ease-out" }))
-      .child(div().flex_none().text_size(12).text_color(l.color).child(l.s ? l.s.glyph : "●"))
-      .when(Boolean(l.s), el => el.child(div().flex_none().text_size(10).font_semibold().text_color(alpha(l.color, 0.9)).child(l.s.label.toUpperCase())))
-      .child(div().flex_none().max_w(320).truncate().text_size(12).font_semibold().text_color(t.foreground).child(l.title))
-      .when(Boolean(l.body), el => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(l.body)))
-      .when(!l.body, el => el.child(div().flex_1()))
-      .when(Boolean(l.url), el => el.child(div().flex_none().px(6).rounded(4)
-        .bg(alpha(l.color, 0.16)).text_size(10).font_semibold().text_color(l.color).child(linkLabel(l.url, l.source))))
-      .when(items.length > 1, el => el.child(div().id("toast-line-more").flex_none().px(6).rounded(8).bg(t.raised)
-        .text_size(10).text_color(t.muted).tooltip(`${items.length - 1} more. Click to dismiss all`).child(`+${items.length - 1}`)
-        .on_click((_e, cx) => { cx.stop_propagation(); setShared(ITEMS, []); })));
-  }
 }
 
 // What a click on a notification does: its action, else its link, else its source's panel.
@@ -287,21 +218,6 @@ function go(p, source, url) {
   else if (source && SOURCES[source].panel) openPanel(SOURCES[source].panel);
   else if (source && SOURCES[source].command) run(SOURCES[source].command);
 }
-
-// The parts of a notification every host draws: source, color, glyph, title, body, link.
-function look(n, t) {
-  const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(n.body ?? "");
-  const source = login ? null : sourceOf(n);
-  const s = source ? SOURCES[source] : null;
-  const url = login ? null : linkOf(n);
-  const color = s ? s.color(t) : t[DOT[n.level] ?? "accent"];
-  const title = login ? `${login[1]} needs a login` : String((s ? stripPrefix(n.title, s.label) : n.title) ?? "");
-  const rawBody = login ? `hc machine login ${login[1]}` : n.body;
-  const body = url && typeof rawBody === "string" ? rawBody.replace(url, "").trim() : rawBody;
-  return { source, s, url, color, title, body: typeof body === "string" ? body.split("\n", 1)[0] : "", login: Boolean(login) };
-}
-
-const dismiss = id => setShared(ITEMS, itemsOf(shared(ITEMS)).filter(x => x.id !== id));
 
 // "Factory: question on OPS-412" reads as "question on OPS-412" under a FACTORY label.
 function stripPrefix(title, label) {

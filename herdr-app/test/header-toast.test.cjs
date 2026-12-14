@@ -59,13 +59,13 @@ test('pane header renders during a Herdr check and for a pane it cannot find', (
   header({setup: m => { m.me = () => undefined; }});
 });
 
-// Parker's layout with its toast line (a parker-toast block) taken out.
-function withoutHosts() {
-  const strip = node => { node.children = (node.children ?? []).filter(c => c.content?.mod !== 'parker-toast'); node.children.forEach(strip); return node; };
-  return strip(layout('Parker'));
+// Parker's layout as the toast draws in it: the sidebar hidden, which is when a toast shows.
+function noSidebar() {
+  const hide = node => { if (node.id === 'sidebar') node.hidden = true; (node.children ?? []).forEach(hide); return node; };
+  return hide(layout('Parker'));
 }
 
-function toast(props, {setup, platform = 'macos', tree = withoutHosts(), store = {}} = {}) {
+function toast(props, {setup, platform = 'macos', tree = layout('Parker'), store = {}} = {}) {
   const ids = [], tips = [], notes = [], closed = [], timers = [];
   const el = () => element(tips, ids);
   const context = loadMod(root, 'parker-toast', {View: class {}, div: el, image: el, v_flex: el, h_flex: el,
@@ -81,93 +81,59 @@ function toast(props, {setup, platform = 'macos', tree = withoutHosts(), store =
   return {ids, tips, notes, closed, store, timers, view};
 }
 
+// The toast only draws for an agent's notification while the sidebar is hidden.
+const drawn = (props, opts = {}) => toast({action: {name: 'agent.focus', args: {terminal: 't1'}}, ...props}, {tree: noSidebar(), ...opts});
+
 test('toast renders a plain notification at each level', () => {
   for (const level of ['info', 'success', 'warning', 'error', undefined]) {
-    assert.ok(toast({title: 'Saved', body: 'Two lines\nof body', level, overlay: 'o1'}).ids.includes('toast'), String(level));
+    assert.ok(drawn({title: 'Saved', body: 'Two lines\nof body', level, overlay: 'o1'}).ids.includes('toast'), String(level));
   }
 });
 
 test('toast renders each source with its chip and tooltip', () => {
-  assert.deepEqual(toast({title: 'Calendar: Discovery starts in 5 min', body: 'https://zoom.us/j/1', overlay: 'o1'}).tips, ['Join call']);
-  assert.deepEqual(toast({title: 'Artifacts: page published', body: 'https://claude.ai/code/artifacts', overlay: 'o1'}).tips, ['Open page']);
+  assert.deepEqual(drawn({title: 'Calendar: Discovery starts in 5 min', body: 'https://zoom.us/j/1', overlay: 'o1'}).tips, ['Join call']);
+  assert.deepEqual(drawn({title: 'Artifacts: page published', body: 'https://claude.ai/code/artifacts', overlay: 'o1'}).tips, ['Open page']);
   for (const title of ['Factory: question on OPS-412', 'Tasks: 3 due', 'Jobs: session-prep done']) {
-    assert.equal(toast({title, overlay: 'o1', source: title.split(':')[0]}).tips.length, 1, title);
+    assert.equal(drawn({title, overlay: 'o1', source: title.split(':')[0]}).tips.length, 1, title);
   }
 });
 
 test('toast renders a login prompt, an icon, a fitted height and a running timeout bar', () => {
-  assert.ok(toast({body: 'omarchy needs login; run hc machine login omarchy', overlay: 'o1'}).ids.includes('toast-login-copy'));
-  toast({title: 'With icon', icon: '/h/icon.png', fitHeight: true, overlay: 'o1'});
-  const {ids} = toast({title: 'Timed', timeout: 5000, overlay: 'o1'}, {setup: m => Object.assign(m, {width: 360, arrived: true}), platform: 'linux'});
+  assert.ok(drawn({body: 'omarchy needs login; run hc machine login omarchy', overlay: 'o1'}).ids.includes('toast-login-copy'));
+  drawn({title: 'With icon', icon: '/h/icon.png', fitHeight: true, overlay: 'o1'});
+  const {ids} = drawn({title: 'Timed', timeout: 5000, overlay: 'o1'}, {setup: m => Object.assign(m, {width: 360, arrived: true}), platform: 'linux'});
   assert.ok(ids.includes('toast-bar'));
 });
 
 test('toast opened with no notification posts the demo and closes itself', () => {
   const {notes, closed} = toast({overlay: 'o1'});
-  assert.equal(notes.length, 3);
+  assert.equal(notes.length, 1);
   assert.deepEqual(closed, ['o1']);
 });
 
-test('Parker\'s layout has a toast line in the status row', () => {
-  const {hostsIn} = loadMod(root, 'parker-toast', {View: class {}});
-  assert.deepEqual([...hostsIn(layout('Parker'))], ['line']);
-});
-
-test('with a toast line, a notification goes to the line and the toast closes at once', () => {
+test('a notification that is not about an agent closes at once and shows nothing', () => {
   const store = {};
-  const {closed, ids} = toast({title: 'Saved', body: 'b', timeout: 5000, overlay: 'o1'}, {tree: layout('Parker'), store});
+  const {closed, ids} = toast({title: 'Saved', body: 'b', timeout: 5000, overlay: 'o1'}, {store});
   assert.deepEqual(closed, ['o1']);
-  assert.equal(store['toast.items'].length, 1);
-  assert.equal(store['toast.items'][0].title, 'Saved');
-  assert.equal(store['toast.items'][0].overlay, undefined);
   assert.ok(!ids.includes('toast'));
+  assert.equal(store['toast.agents'], undefined);
 });
 
-test('an agent notification lights up its row instead of the line', () => {
+test('an agent notification lights up its row and closes at once', () => {
   const store = {};
-  const {closed} = toast({title: 'claude needs you', level: 'warning', action: {name: 'agent.focus', args: {terminal: 't7'}}, overlay: 'o1'}, {tree: layout('Parker'), store});
+  const {closed, ids} = toast({title: 'claude needs you', level: 'warning', action: {name: 'agent.focus', args: {terminal: 't7'}}, overlay: 'o1'}, {store});
   assert.deepEqual(closed, ['o1']);
-  assert.equal(store['toast.items'], undefined);
+  assert.ok(!ids.includes('toast'));
   assert.equal(store['toast.agents'].t7.title, 'claude needs you');
 });
 
-test('with the sidebar hidden, an agent notification goes to the line', () => {
+test('with the sidebar hidden, an agent notification shows as the toast', () => {
   const tree = layout('Parker');
   const hide = node => { if (node.id === 'sidebar') node.hidden = true; (node.children ?? []).forEach(hide); };
   hide(tree);
   const store = {};
-  toast({title: 'claude finished', action: {name: 'agent.focus', args: {terminal: 't7'}}, overlay: 'o1'}, {tree, store});
-  assert.equal(store['toast.items'].length, 1);
-  assert.equal(store['toast.agents'], undefined);
-});
-
-test('with the status row hidden, the classic toast shows', () => {
-  const tree = layout('Parker');
-  const hide = node => { if (node.id === 'status-row') node.hidden = true; (node.children ?? []).forEach(hide); };
-  hide(tree);
-  const {closed, ids} = toast({title: 'Saved', overlay: 'o1'}, {tree});
+  const {closed, ids} = toast({title: 'claude finished', action: {name: 'agent.focus', args: {terminal: 't7'}}, overlay: 'o1'}, {tree, store});
   assert.deepEqual(closed, []);
   assert.ok(ids.includes('toast'));
-});
-
-const sample = now => [
-  {id: 'a', at: now, title: 'Factory: question on OPS-412', body: 'Audit trail?', level: 'warning'},
-  {id: 'b', at: now, body: 'omarchy needs login; run hc machine login omarchy'},
-  {id: 'c', at: now, title: 'Calendar: Discovery 1 starts in 5 min', body: 'MLT https://zoom.us/j/1', timeout: 12000},
-];
-
-test('the line renders the newest item with a count, and an empty block when there is none', () => {
-  const line = toast({host: 'line'}, {tree: layout('Parker'), store: {'toast.items': sample(Date.now())}});
-  assert.ok(['toast-line', 'toast-line-more'].every(id => line.ids.includes(id)));
-  const one = toast({host: 'line'}, {tree: layout('Parker'), store: {'toast.items': sample(Date.now()).slice(1, 2)}});
-  assert.ok(one.ids.includes('toast-line') && !one.ids.includes('toast-line-more'));
-  assert.deepEqual([...toast({host: 'line'}, {tree: layout('Parker')}).ids], ['toast-line']);
-});
-
-test('the line drops items whose timeout ran out and keeps errors and ones with no timeout', () => {
-  const now = Date.now();
-  const store = {'toast.items': [{id: 'old', at: now - 20000, timeout: 5000}, {id: 'err', at: now - 20000, timeout: 5000, level: 'error'}, {id: 'keep', at: now - 20000}]};
-  const {timers} = toast({host: 'line'}, {tree: layout('Parker'), store});
-  timers.forEach(fn => fn());
-  assert.deepEqual([...store['toast.items'].map(n => n.id)], ['err', 'keep']);
+  assert.equal(store['toast.agents'], undefined);
 });

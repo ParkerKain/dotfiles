@@ -222,20 +222,6 @@
               "min": 200
             },
             {
-              "id": "toast-line",
-              "type": "block",
-              "content": {
-                "mod": "parker-toast",
-                "props": {
-                  "host": "line"
-                }
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 0
-            },
-            {
               "id": "usage-limits",
               "type": "block",
               "content": {
