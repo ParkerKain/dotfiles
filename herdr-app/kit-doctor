@@ -6,6 +6,10 @@
   kit-doctor --offline       skip the steps that reach origin (checkouts falls back to local refs)
   kit-doctor --no-tests      skip each repo's test entry point
   kit-doctor --only CHECK    run only these checks (repeatable)
+  kit-doctor --quiet         no progress lines on stderr
+
+Each check prints a progress line on stderr as it starts, because the tests check alone takes several
+minutes and the results print only at the end. stdout holds only the results, so --json stays parseable.
 
 The machine manifest (herdr-app/machines/<machine>.toml, [doctor]) names the checkouts and the checks
 that apply, so Omarchy checks dotfiles and Parker Core while the Mac adds the kit. Exit 1 on any fail.
@@ -806,8 +810,22 @@ CHECKS = {
 }
 
 
-def doctor(ctx, checks):
-    for name in checks:
+# Checks slow enough that the progress line says so.
+SLOW = {"tests": "runs each repo's test entry point, a few minutes", "worktrees": "agent-wt prune, about 20 seconds"}
+
+
+def progress(name, i, total, out):
+    if out is None:
+        return
+    note = f" ({SLOW[name]})" if name in SLOW else ""
+    print(f"kit-doctor: [{i}/{total}] {name}{note}", file=out, flush=True)
+
+
+def doctor(ctx, checks, progress_to=None):
+    for i, name in enumerate(checks, 1):
+        if name == "tests" and ctx.no_tests:
+            continue
+        progress(name, i, len(checks), progress_to)
         try:
             CHECKS[name](ctx)
         except Exception as e:  # noqa: BLE001 - one broken check must not hide the others
@@ -823,6 +841,7 @@ def main(argv=None):
     p.add_argument("--no-tests", action="store_true", help="skip each repo's test entry point")
     p.add_argument("--only", action="append", choices=ALL_CHECKS, metavar="CHECK", help="run only this check")
     p.add_argument("--machine", help="check as this machine instead of detecting it")
+    p.add_argument("--quiet", action="store_true", help="no progress lines on stderr")
     a = p.parse_args(argv)
     m = machine.manifest(a.machine)
     doc = m.get("doctor") or {}
@@ -832,7 +851,7 @@ def main(argv=None):
         sys.exit(f"kit-doctor: unknown checks in machines/{m['name']}.toml: {', '.join(unknown)}")
     ctx = Ctx(Path.home(), doc.get("repos") or {"dotfiles": HERE.parent}, a.offline, a.no_tests, m["name"])
     started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    summary = doctor(ctx, checks)
+    summary = doctor(ctx, checks, None if a.quiet else sys.stderr)
     if a.json:
         print(json.dumps({"machine": m["name"], "started": started, "offline": a.offline, "checks": checks,
                           "results": ctx.results, "summary": summary}, indent=2))

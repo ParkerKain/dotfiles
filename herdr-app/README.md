@@ -73,6 +73,8 @@ kit-doctor --offline   # no git ls-remote, prune --dry-run or origin fetches (ag
 kit-doctor --no-tests  # drift checks only, about 25 seconds (10 with --offline), most of it agent-wt prune
 ```
 
+Each check prints a progress line on stderr as it starts (`--quiet` turns them off), so a bare run that is still in the tests check, which takes a few minutes, shows where it is. The results print on stdout at the end.
+
 `[doctor]` in each machine manifest names the checkouts and the checks that apply, so Omarchy checks dotfiles and Parker Core while the Mac adds the kit. It exits 1 on any fail, and it never writes into a repo or changes the setup. Every fix is printed for you or an agent to run.
 
 ## Files

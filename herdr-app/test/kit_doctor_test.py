@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -668,6 +668,17 @@ class Main(Base):
         data = json.loads(out.getvalue())
         self.assertEqual(code, 0)
         self.assertEqual((data["machine"], data["checks"], data["summary"]), ("mac", ["vendored"], {"ok": 1, "warn": 0, "fail": 0}))
+
+    def test_progress_goes_to_stderr_and_quiet_silences_it(self):
+        self.repo("dotfiles", {"herdr-app/lib/hold-keyboard.js": "v2\n"})
+        for argv, expected in ((["--json", "--offline"], ["kit-doctor: [1/2] vendored", "kit-doctor: [2/2] modes"]),
+                               (["--json", "--offline", "--quiet"], [])):
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(self.kd.machine, "manifest", lambda _name=None: self.manifest(["vendored", "modes"])), \
+                 mock.patch.dict(os.environ, {"HOME": str(self.home)}), redirect_stdout(out), redirect_stderr(err):
+                self.kd.main(argv)
+            self.assertEqual(err.getvalue().splitlines(), expected)
+            self.assertEqual(json.loads(out.getvalue())["checks"], ["vendored", "modes"])
 
     def test_a_crashing_check_is_a_fail_not_a_crash(self):
         ctx = self.ctx()
