@@ -19,7 +19,7 @@ Mods here change how Herdr looks or behaves for Parker. A mod that a skill or a 
 - Same on both machines: put it in the shared files and list the mod in both manifests.
 - Same idea but different OS plumbing: one shared mod or CLI that branches on the platform (`window().platform` in a mod, `sys.platform` in Python), like the job engine (launchd or systemd) and the session launcher (osascript or notify-send).
 - Only makes sense on one machine: list it in that machine's manifest only. `music`, `demo-mode`, `demo-quiet` and `run-once` are Mac-only.
-- Driven by DevClarity work data: put it in parker-agent-kit and add it to `external_mods` in `machines/mac.toml`, so the Mac's layouts keep its panel.
+- Driven by DevClarity work data: put it in parker-agent-kit and add it to `external_mods` in `machines/mac.toml`, so the Mac's layouts keep its panel and `link.py --check` knows the mod belongs there.
 
 ## Linking
 
@@ -33,7 +33,8 @@ On Omarchy, `./install-omarchy.sh herdr` runs the same thing. Run it from `~/dot
 - `keys.json` links to `machines/<machine>/keys.json`.
 - `settings.json` gets `settings.base.json` and `machines/<machine>/settings.json` merged in. Herdr writes zoom and other settings there itself, and the merge keeps those. On the Mac the file is an untracked `herdr-app/settings.json` that `~/.config/herdr-app/settings.json` links to.
 - Each listed layout links to `layouts/`. When a layout has blocks whose mod the machine lacks (on Omarchy the kit's side panels, the day strip and the glances), `link.py` writes a copy without them instead, and the tab bar shows only the panels the layout has. A missing pane header mod falls back to Herdr's `pane`, and a missing toast mod to Herdr's own toast.
-- Each listed mod links to `mods/<mod>`. Links to dotfiles mods a machine no longer lists are removed.
+- Each listed mod links to `mods/<mod>`. Links to dotfiles mods a machine no longer lists are removed, and so is any link whose target is gone.
+- Everything else in `~/.config/herdr-app/mods/` has to be accounted for. Herdr's own mods are real folders it rewrites on every start and records in `installed.json`. Mods from another repo are the manifest's `external_mods` (the kit links them, and copies `report-review-cache` as a real folder). `wallpaper-thumbs` holds the wallpaper picker's thumbnails. A loose file (a `herdr-shot.png` from `herdr-app shot` run in that folder) is moved to the backups. A mod the manifest doesn't list prints an `unlisted` line and one it lists that isn't there prints a `missing` line. Both fail `--check` until the manifest or the other repo's link script settles them, since `link.py` doesn't install or remove another repo's mods.
 - `~/.local/bin/job` links to the job engine, and every job or hook that's turned on gets its schedule rewritten to run it.
 - `~/.local/bin/kit-doctor` links to `kit-doctor`.
 

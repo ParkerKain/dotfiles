@@ -300,6 +300,12 @@ class CommandChecks(Base):
         ctx = self.run_check("mod-links")
         self.assertEqual(ctx.results[0]["status"], "fail")
         self.assertEqual(ctx.results[0]["detail"], "would link /h/.local/bin/kit-doctor -> x")
+        # What link.py can't settle itself shows too, not only its last line.
+        write(link, "import sys\nprint('unlisted /h/mods/ask -> /kit/ask (add it)')\nprint('missing /h/mods/factory (x)')\n"
+                    "print('rewrote nothing')\nsys.exit(1)\n")
+        detail = self.run_check("mod-links").results[0]["detail"]
+        self.assertIn("unlisted /h/mods/ask", detail)
+        self.assertIn("missing /h/mods/factory", detail)
 
     def fake_agent_wt(self, kit, prune=None, status=None, stderr=""):
         """An agent-wt that answers prune with `prune` (rows, or a string printed as is, or None for an

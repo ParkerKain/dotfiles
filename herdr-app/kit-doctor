@@ -443,7 +443,7 @@ def check_mod_links(ctx):
     if code == 0:
         ctx.add("mod-links", "ok", "herdr-app/link.py --check", "everything matches")
     else:
-        changes = [line for line in out.splitlines() if line.startswith(("would ", "stale "))] or out.strip().splitlines()[-1:]
+        changes = [line for line in out.splitlines() if line.startswith(("would ", "stale ", "unlisted ", "missing "))] or out.strip().splitlines()[-1:]
         ctx.bad("mod-links", "herdr-app/link.py --check", short(changes, 3), f"cd {dotfiles} && python3 herdr-app/link.py")
 
 

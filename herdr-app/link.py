@@ -13,7 +13,10 @@ What it does, from herdr-app/machines/<machine>.toml:
   doesn't have (Tasks, the day strip and glances on Omarchy), it
   writes a copy without them instead.
 - themes: links every theme.
-- mods: links each listed mod, and removes links to dotfiles mods the machine no longer lists.
+- mods: links each listed mod, and removes links to dotfiles mods the machine no longer lists
+  and links whose target is gone. A loose file in mods/ is moved aside. A mod from somewhere
+  else that the manifest doesn't list in external_mods, or one it lists that isn't there, is
+  reported (and fails --check), since only its own repo or the manifest can settle it.
 - ~/.local/bin/job: links the job engine, then rewrites the schedules of jobs and hooks
   that are turned on, so they point at the current engine.
 - ~/.local/bin/kit-doctor: links the read-only setup check, beside job.
@@ -89,6 +92,11 @@ class Linker:
         if not self.check:
             dest.unlink()
 
+    def flag(self, message):
+        """Something only the manifest or another repo can settle: say so, and fail --check."""
+        self.changes.append(message)
+        print(message)
+
     # ---- pieces
 
     def machine_name(self):
@@ -148,11 +156,36 @@ class Linker:
             if not (source / "mod.json").exists():
                 sys.exit(f"link: {self.m['name']} lists mod '{name}', which isn't in {HERE / 'mods'}")
             self.link(source, self.home / "mods" / name)
-        # A dotfiles mod this machine no longer lists: take its link away.
+        # Everything else in mods/ is Herdr's own, another repo's (external_mods), or a leftover.
+        external = self.m["herdr"].get("external_mods", [])
+        toml = f"machines/{self.m['name']}.toml"
         folder = self.home / "mods"
+        shipped = shipped_mods(self.home)
         for dest in sorted(folder.iterdir()) if folder.is_dir() else []:
-            if dest.is_symlink() and dest.name not in wanted and points_into(dest, HERE / "mods"):
-                self.unlink(dest, f"not listed for {self.m['name']}")
+            name = dest.name
+            if name.startswith("."):
+                continue  # .DS_Store, or a link in the middle of being replaced
+            if dest.is_symlink():
+                if points_into(dest, HERE / "mods"):
+                    # A dotfiles mod this machine no longer lists: take its link away.
+                    if name not in wanted:
+                        self.unlink(dest, f"not listed for {self.m['name']}")
+                elif not dest.exists():
+                    self.unlink(dest, f"its target {os.readlink(dest)} is gone")
+                elif name not in external:
+                    self.flag(f'unlisted {dest} -> {os.readlink(dest)} (add "{name}" to external_mods in {toml}, or remove the link)')
+            elif dest.is_dir():
+                # Without Herdr's record there is no telling its folders from anyone else's.
+                if shipped is not None and name not in shipped and name not in external and name not in DATA_FOLDERS:
+                    self.flag(f'unlisted {dest} (a folder Herdr did not install; add "{name}" to external_mods in {toml}, or move it out)')
+            else:
+                # A mod is a folder, so a loose file is a leftover (herdr-app shot run from here saves one).
+                self.note(f"move aside {dest} (a loose file, not a mod)")
+                if not self.check:
+                    self.backup(dest)
+        for name in external:
+            if not (folder / name / "mod.json").exists():
+                self.flag(f"missing {folder / name} ({toml} lists it in external_mods; the repo that owns it installs it)")
 
     def doctor(self):
         self.link(HERE / "kit-doctor", self.bin / "kit-doctor")
@@ -215,6 +248,23 @@ def expand_home(value) -> "dict | str | object":
     if isinstance(value, str) and value.startswith("~/"):
         return str(Path.home() / value[2:])
     return value
+
+
+# Folders in mods/ that hold a mod's data, not a mod: frost.py --thumbs writes the wallpaper picker's thumbnails.
+DATA_FOLDERS = {"wallpaper-thumbs"}
+
+
+def shipped_mods(herdr_home):
+    """The mods Herdr installed itself, from its installed.json. None when that file can't be read."""
+    try:
+        record = json.loads((herdr_home / "installed.json").read_text())
+    except FileNotFoundError:
+        return set()  # Herdr hasn't run here, so none of the folders are its own
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    return {name for name in record if not name.startswith("layout:")}
 
 
 def points_into(link, folder):

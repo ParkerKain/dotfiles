@@ -135,13 +135,91 @@ class LinkTest(unittest.TestCase):
         self.assertFalse(retired.is_symlink())
         self.assertTrue(custom.is_symlink())
 
+    def kit_mod(self, name):
+        """A mod in a made-up kit checkout, linked into mods/ the way the kit's link script does."""
+        source = self.tmp / "kit/herdr-mods" / name
+        source.mkdir(parents=True)
+        (source / "mod.json").write_text("{}")
+        (self.herdr / "mods" / name).symlink_to(source)
+        return source
+
     def test_a_dotfiles_mod_the_machine_no_longer_lists_is_unlinked_and_others_are_kept(self):
         (self.herdr / "mods/music").symlink_to(ROOT / "mods/music")
-        (self.herdr / "mods/ops-tasks").symlink_to(self.tmp / "kit/herdr-mods/ops-tasks")
+        self.kit_mod("ops-tasks")
         out = self.ok("omarchy")
         self.assertIn("remove", out)
         self.assertFalse((self.herdr / "mods/music").is_symlink())
         self.assertTrue((self.herdr / "mods/ops-tasks").is_symlink())
+
+    def test_a_mod_from_elsewhere_the_manifest_does_not_list_is_reported_and_kept(self):
+        self.ok("omarchy")
+        self.kit_mod("ops-tasks")
+        out = self.ok("omarchy")  # a link run can't settle it, so it says so and goes on
+        self.assertIn("unlisted", out)
+        self.assertIn('add "ops-tasks" to external_mods in machines/omarchy.toml', out)
+        self.assertTrue((self.herdr / "mods/ops-tasks").is_symlink())
+        check = self.run_link("omarchy", "--check")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("unlisted", check.stdout)
+
+    def test_a_link_whose_target_is_gone_is_removed(self):
+        self.ok("omarchy")
+        stale = self.herdr / "mods/lock-in"
+        stale.symlink_to(self.tmp / "kit/herdr-mods/lock-in")
+        check = self.run_link("omarchy", "--check")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("would remove", check.stdout)
+        self.assertTrue(stale.is_symlink())
+        self.assertIn("is gone", self.ok("omarchy"))
+        self.assertFalse(stale.is_symlink())
+        self.assertEqual(self.run_link("omarchy", "--check").returncode, 0)
+
+    def test_a_loose_file_in_mods_is_moved_aside(self):
+        self.ok("omarchy")
+        shot = self.herdr / "mods/herdr-shot.png"
+        shot.write_text("png")
+        (self.herdr / "mods/.DS_Store").write_text("x")
+        self.assertEqual(self.run_link("omarchy", "--check").returncode, 1)
+        self.assertTrue(shot.exists())
+        self.assertIn("move aside", self.ok("omarchy"))
+        self.assertFalse(shot.exists())
+        saved = list((self.herdr / ".link-state/backups").rglob("herdr-shot.png"))
+        self.assertEqual(saved[0].read_text(), "png")
+        self.assertTrue((self.herdr / "mods/.DS_Store").exists())  # hidden files are left alone
+        self.assertEqual(self.run_link("omarchy", "--check").returncode, 0)
+
+    def test_folders_in_mods_are_herdrs_listed_data_or_reported(self):
+        self.ok("omarchy")
+        for name in ("pane", "wallpaper-thumbs", "pane-edited"):
+            (self.herdr / "mods" / name).mkdir()
+        # Herdr's record names its own folders (and its layouts, which aren't mods).
+        (self.herdr / "installed.json").write_text('{"pane": {"mod.json": "x"}, "layout:main": {"json": "y"}}')
+        check = self.run_link("omarchy", "--check")
+        self.assertEqual(check.returncode, 1)
+        flagged = [line for line in check.stdout.splitlines() if line.startswith("unlisted ")]
+        self.assertEqual(len(flagged), 1, check.stdout)
+        self.assertIn("mods/pane-edited ", flagged[0])
+        self.assertTrue((self.herdr / "mods/pane-edited").is_dir())
+        # A record that can't be read: no telling whose the folders are, so none is reported.
+        (self.herdr / "installed.json").write_text("{")
+        self.assertEqual(self.run_link("omarchy", "--check").returncode, 0)
+
+    def test_mac_external_mods_are_reported_until_their_repo_installs_them(self):
+        self.ok("mac")
+        check = self.run_link("mac", "--check")
+        self.assertEqual(check.returncode, 1)
+        missing = {line.split()[1].rsplit("/", 1)[1] for line in check.stdout.splitlines() if line.startswith("missing ")}
+        external = set(link.machine.manifest("mac")["herdr"]["external_mods"])
+        self.assertEqual(missing, external)
+        self.assertTrue({"ask", "report-review-cache"} <= external)
+        # Linked, or copied as a real folder like report-review-cache: either way they count.
+        for name in external - {"report-review-cache"}:
+            self.kit_mod(name)
+        (self.herdr / "mods/report-review-cache").mkdir()
+        (self.herdr / "mods/report-review-cache/mod.json").write_text("{}")
+        (self.herdr / "installed.json").write_text("{}")
+        out = self.run_link("mac", "--check")
+        self.assertEqual(out.returncode, 0, out.stdout)
 
     def test_settings_write_through_a_settings_link(self):
         real = self.tmp / "dotfiles-settings.json"
