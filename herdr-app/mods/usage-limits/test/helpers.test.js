@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, copyFileSync, writeFileSync, readFileSync, utimesSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { MOD, HERE, tempDir } from "./_util.js";
 
@@ -41,6 +41,21 @@ test("claude helper: CLI that never answers → exit 1 after its tries and no le
   assert.ok(r.ms < 2000, `took ${r.ms} ms`);
   assert.equal(alive("sleep 60"), false, "hung CLI left running");
 });
+
+// The mod or a quitting app can stop a helper mid-wait. Its scratch folder must go with it.
+for (const [helper, bin] of [["claude-usage.sh", "HERDR_USAGE_CLAUDE_BIN"], ["codex-limits.sh", "HERDR_USAGE_CODEX_BIN"]]) {
+  test(`${helper}: stopped mid-wait → its temp folder is removed`, { timeout: 15000 }, async () => {
+    const tmp = tempDir("ul-tmp-");
+    const child = spawn("sh", [join(MOD, "helpers", helper), "--live-only"],
+      { env: { ...process.env, TMPDIR: tmp, HANG: "1", [bin]: FAKE, CODEX_HOME: tmp }, stdio: "ignore" });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(readdirSync(tmp).length, 1, "the helper made its folder");
+    const done = new Promise((resolve) => child.on("exit", resolve));
+    child.kill("SIGTERM");
+    await done;
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+}
 
 test("codex helper: bogus bin and no sessions dir → exit 127", () => {
   const r = run("codex-limits.sh", { HERDR_USAGE_CODEX_BIN: "/nonexistent/codex", CODEX_HOME: tempDir("codex-home-") });

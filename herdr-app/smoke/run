@@ -8,7 +8,8 @@
   herdr-app/smoke/run --kit PATH      the parker-agent-kit checkout whose mods to test (default: the
                                       one this machine's manifest names, when it exists)
   herdr-app/smoke/run --no-kit        this repo's mods only
-  herdr-app/smoke/run --out DIR       where shots and report.json go (default: a temp folder)
+  herdr-app/smoke/run --out DIR       where shots and report.json go (default: a temp folder, which
+                                      later runs delete once it is two days old)
   herdr-app/smoke/run --front         bring the test window forward so text fields report focus exactly
                                       (takes your keyboard until the run ends)
   herdr-app/smoke/run -v              print each step
@@ -990,6 +991,30 @@ def sweep(current=None):
         print(f"smoke: removed {folder}, left by an earlier run")
 
 
+OUT_PREFIX = "herdr-smoke."
+OUT_DAYS = 2  # a failed run's shots stay this long for someone to look at
+
+
+def prune_outputs(root=None, days=OUT_DAYS, now=None):
+    """Delete the default output folders (herdr-smoke.<8 chars> in the temp folder) that earlier runs
+    made and nothing has touched for `days`. Returns their names. A folder given with --out is never
+    touched, and neither is a link or another user's folder."""
+    root, now, removed = Path(root or tempfile.gettempdir()), now or time.time(), []
+    for d in sorted(root.glob(OUT_PREFIX + "*")):
+        try:
+            if not re.fullmatch(re.escape(OUT_PREFIX) + r"\w{8}", d.name) or d.is_symlink() or not d.is_dir() \
+                    or d.lstat().st_uid != os.getuid():
+                continue
+            newest = max([d.lstat().st_mtime] + [os.lstat(os.path.join(b, n)).st_mtime
+                                                  for b, ds, fs in os.walk(d) for n in ds + fs])
+            if newest < now - days * 86400:
+                shutil.rmtree(d)
+                removed.append(d.name)
+        except OSError:
+            continue
+    return removed
+
+
 def signal_exit(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -1024,7 +1049,8 @@ def main():
     # A kill from agent-wt's timeout or a closed terminal runs the cleanup below like Ctrl+C does.
     signal.signal(signal.SIGTERM, signal_exit)
     signal.signal(signal.SIGHUP, signal_exit)
-    out = args.out or Path(tempfile.mkdtemp(prefix="herdr-smoke."))
+    prune_outputs()
+    out = args.out or Path(tempfile.mkdtemp(prefix=OUT_PREFIX))
     out.mkdir(parents=True, exist_ok=True)
     window = runner = previous = None
     failed, code = 0, 0
@@ -1068,6 +1094,12 @@ def main():
             else:
                 window.stop()
                 window.clean()
+        # A run that skipped or stopped before its first check wrote nothing worth keeping.
+        if not args.out:
+            try:
+                out.rmdir()
+            except OSError:
+                pass
     if code:
         return code
     results = runner.results if runner else []

@@ -14,6 +14,9 @@
 CLAUDE=$(command -v "${HERDR_USAGE_CLAUDE_BIN:-claude}" 2>/dev/null) || exit 127
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/herdr-claude-usage.XXXXXX") || exit 1
+# The mod kills a helper that runs too long. Remove the folder then too, and stop the CLI.
+trap 'kill "${pid:-}" 2>/dev/null; rm -rf "$dir"' EXIT
+trap 'exit 1' INT TERM HUP
 out="$dir/out"
 
 # The request comes from a regular file, not a FIFO: on Windows (Git sh) a native
@@ -39,5 +42,4 @@ wait "$pid" 2>/dev/null
 
 status=1
 if grep -m1 '"control_response"' "$out"; then status=0; fi
-rm -rf "$dir"
 exit $status

@@ -377,5 +377,43 @@ class Isolation(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class PruneOutputs(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def make(self, name, days, files=("report.json",)):
+        d = self.root / name
+        d.mkdir()
+        age = (run.time.time() - days * 86400,) * 2
+        for f in files:
+            (d / f).write_text("{}")
+            os.utime(d / f, age)
+        os.utime(d, age)
+        return d
+
+    def test_removes_old_default_outputs_only(self):
+        old = self.make("herdr-smoke.ab12cd_9", 3, files=("report.json", "a-FAILED.png"))
+        emptied = self.make("herdr-smoke.zz99yy88", 3, files=())
+        recent = self.make("herdr-smoke.new12345", 1)
+        named = self.make("my-shots", 9)
+        other = self.make("herdr-smoke.toolong123", 9)
+        self.assertEqual(sorted(run.prune_outputs(self.root)), sorted([old.name, emptied.name]))
+        for d in (recent, named, other):
+            self.assertTrue(d.exists(), d.name)
+
+    def test_one_new_shot_keeps_the_folder(self):
+        d = self.make("herdr-smoke.ab12cd_9", 3)
+        (d / "new.png").write_text("x")
+        self.assertEqual(run.prune_outputs(self.root), [])
+
+    def test_never_follows_a_link(self):
+        target = self.make("keep", 9)
+        (self.root / "herdr-smoke.linked12").symlink_to(target)
+        self.assertEqual(run.prune_outputs(self.root), [])
+        self.assertTrue((target / "report.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

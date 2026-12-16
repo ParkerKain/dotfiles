@@ -2,11 +2,14 @@
 # Every herdr-app test and static check: both Python test discoveries, node --test, a syntax check of
 # every mod module, and ruff over the whole repo. Prints one PASS or FAIL line per step and exits 1 if
 # any step fails. agent-wt merge and kit-doctor run this. Writes nothing into the repo.
+# The logs folder is removed when every step passes or the run is interrupted, and kept when a step fails.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 export PYTHONDONTWRITEBYTECODE=1
 logs="$(mktemp -d "${TMPDIR:-/tmp}/herdr-test.XXXXXX")"
 fail=0
+trap '[ "$fail" -ne 0 ] || rm -rf "$logs"' EXIT
+trap 'exit 130' INT TERM HUP
 
 step() { # step <name> <command...>
   local name=$1 t0=$SECONDS; shift

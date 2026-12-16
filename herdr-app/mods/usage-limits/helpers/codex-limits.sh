@@ -16,6 +16,9 @@ CODEX=$(command -v "${HERDR_USAGE_CODEX_BIN:-codex}" 2>/dev/null) || exit 127
 
 {
   dir=$(mktemp -d "${TMPDIR:-/tmp}/herdr-codex-limits.XXXXXX") || exit 1
+  # The mod kills a helper that runs too long. Remove the folder then too, and stop app-server.
+  trap 'kill "${pid:-}" 2>/dev/null; rm -rf "$dir"' EXIT
+  trap 'exit 1' INT TERM HUP
   out="$dir/out"
   if mkfifo "$dir/in"; then
     "$CODEX" app-server <"$dir/in" >"$out" 2>/dev/null &
@@ -37,11 +40,12 @@ CODEX=$(command -v "${HERDR_USAGE_CODEX_BIN:-codex}" 2>/dev/null) || exit 127
     wait "$pid" 2>/dev/null
 
     if grep -m1 '"id":2' "$out"; then
-      rm -rf "$dir"
       exit 0
     fi
   fi
   rm -rf "$dir"
+  pid=
+  trap - EXIT INT TERM HUP
 }
 
 # app-server didn't answer: offer the newest logged snapshot (the mod shows it
