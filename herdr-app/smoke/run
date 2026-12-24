@@ -177,6 +177,8 @@ class Window:
             folder.mkdir(parents=True, exist_ok=True)
         # A quiet shell: no profile, a fixed prompt.
         (self.home / ".zshenv").write_text(f"export PATH='{self.env()['PATH']}'\nPS1='smoke %1~ %# '\n")
+        # In a login shell /etc/zprofile moves the system folders ahead of the stubs, so put them back in front.
+        (self.home / ".zprofile").write_text(f"export PATH='{self.env()['PATH']}'\n")
         (self.home / ".zshrc").write_text("")
         (self.home / ".config/herdr-app").symlink_to(self.app)
         subprocess.run(["git", "init", "-q", str(self.work)], check=False)
