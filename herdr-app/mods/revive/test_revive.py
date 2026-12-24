@@ -17,7 +17,30 @@ def wrapped(*argv):
     return ["/bin/zsh", "-lic", '\"$@\"; exec \"$0\" -li', "/bin/zsh", *argv]
 
 
+FLAGS = {"claude": ["--settings", '{"env":{"AGENT_SURFACE":"herdr","AGENT_HARNESS":"claude"},"enabledPlugins":{"p@k":true}}'],
+         "codex": ["-c", "plugins.parker-herdr@parker-kit.enabled=true"]}
+
+
 class ReviveTests(unittest.TestCase):
+    def setUp(self):
+        # The kit's agent-surface may be installed on this machine. These tests expect plain commands.
+        flags = patch.object(revive, "surface_flags", return_value=[])
+        flags.start()
+        self.addCleanup(flags.stop)
+
+    def test_a_resumed_session_gets_the_herdr_plugin(self):
+        for kind, expected in [("claude", ["claude", *FLAGS["claude"], "--resume", "matched-id"]),
+                               ("codex", ["codex", "--no-daemon", *FLAGS["codex"], "resume", "matched-id"])]:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as home, \
+                    patch.object(revive, "surface_flags", side_effect=FLAGS.get):
+                self.assertEqual(self.resume_plan(kind, {}, home)["argv"], expected)
+
+    def test_launch_flags_are_not_read_as_a_prompt(self):
+        for kind, flags in FLAGS.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(revive.launch_argv({"argv": wrapped(kind, *flags)}), [kind])
+                self.assertEqual(revive.launch_argv({"argv": [kind, *flags, "Do it"]}), [kind, "Do it"])
+
     def test_prompt_mentions_other_agent(self):
         for argv, expected in [
             (["codex", "--no-daemon", "Compare Claude Code and Codex"], "codex"),

@@ -62,8 +62,10 @@ ALL_CHECKS = ["tests", "plugin-fresh", "links", "hook-targets", "hooks-live", "s
 # Each repo's test entry point, relative to the repo.
 TESTS = {"kit": "scripts/test", "dotfiles": "herdr-app/test/run"}
 # role: (plugin, marketplace, folder in the repo)
-PLUGINS = {"kit": ("parker-work", "parker-kit", "plugins/parker-work"),
-           "core": ("parker-core", "parker-personal", "plugins/parker-core")}
+PLUGINS = (("kit", "parker-work", "parker-kit", "plugins/parker-work"),
+           ("kit", "parker-herdr", "parker-kit", "plugins/parker-herdr"),
+           ("kit", "parker-roam", "parker-kit", "plugins/parker-roam"),
+           ("core", "parker-core", "parker-personal", "plugins/parker-core"))
 # Files a tool writes into installed copies or mod folders, never part of the source.
 TOOL_FILES = {"gpui-kit.d.ts", "jsconfig.json", "__pycache__", ".DS_Store"}
 # Commands that run the program named after them.
@@ -164,11 +166,13 @@ def read_json(path):
 
 def check_plugin_fresh(ctx):
     kit = ctx.repo("kit")
-    for role, (name, market, rel) in PLUGINS.items():
+    for role, name, market, rel in PLUGINS:
         repo = ctx.repo(role)
         if not repo:
             continue
         src = repo / rel
+        if not src.is_dir():
+            continue
         version = (read_json(src / "plugin.json") or {}).get("version")
         key = f"{name}@{market}"
         fix = f"{kit}/scripts/install-work-plugins.sh" if kit else f"codex plugin add {key}"

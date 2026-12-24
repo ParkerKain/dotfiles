@@ -24,6 +24,16 @@ def hc(*args):
     return subprocess.run(["hc", *args], capture_output=True, text=True).stdout
 
 
+def surface_flags(agent):
+    """Flags that turn on the kit's Herdr plugin for a resumed session, or none without the kit's agent-surface."""
+    try:
+        out = subprocess.run(["agent-surface", "flags", agent, "--surface", "herdr", "--json"],
+                             capture_output=True, text=True, timeout=10)
+        return json.loads(out.stdout) if out.returncode == 0 else []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def read_screen(t):
     lines = [l.rstrip() for l in hc("read", t).splitlines()]
     return [l for l in lines if l.strip() and not NOISE.search(l)]
@@ -33,7 +43,12 @@ def launch_argv(info):
     """Unwrap Herdr's login shell without treating prompt text as a command."""
     argv = info.get("argv") or []
     if len(argv) >= 5 and argv[2] == '\"$@\"; exec \"$0\" -li':
-        return argv[4:]
+        argv = argv[4:]
+    # The launchers' plugin flags sit before the prompt. Without them a session with no prompt still reads as one.
+    for i in range(len(argv) - 1):
+        if (argv[i] == "--settings" and argv[i + 1].startswith('{"env":{"AGENT_SURFACE"')) or \
+                (argv[i] == "-c" and argv[i + 1].startswith("plugins.parker-")):
+            return argv[:i] + argv[i + 2:]
     return argv
 
 
@@ -233,7 +248,7 @@ def user_texts(path):
 
 
 def claude_session(info, screen):
-    argv = info.get("argv") or []
+    argv = launch_argv(info)
     prompts = [norm(m.group(1)) for l in screen if (m := re.match(r"^\s*❯ (.+)", l))]
     prompts = [p for p in reversed(prompts) if len(p) > 3 and "SIGHUPed" not in p]
     if "claude" in argv and argv[-1] != "claude":
@@ -323,12 +338,12 @@ def cmd_resume(t):
     sid = labeled_session(info, kind) if kind in ("claude", "codex") else None
     if kind == "claude":
         sid = sid or claude_session(info, screen)
-        out = {"argv": ["claude", "--resume", sid], "how": f"claude --resume {sid}"} if sid else \
-              {"argv": ["claude", "--resume"], "how": "session not found: Claude's resume picker"}
+        out = {"argv": ["claude", *surface_flags("claude"), "--resume", sid], "how": f"claude --resume {sid}"} if sid else \
+              {"argv": ["claude", *surface_flags("claude"), "--resume"], "how": "session not found: Claude's resume picker"}
     elif kind == "codex":
         sid = sid or codex_session(info)
-        out = {"argv": ["codex", "--no-daemon", "resume", sid], "how": f"codex resume {sid}"} if sid else \
-              {"argv": ["codex", "--no-daemon", "resume"], "how": "session not found: Codex's resume picker"}
+        out = {"argv": ["codex", "--no-daemon", *surface_flags("codex"), "resume", sid], "how": f"codex resume {sid}"} if sid else \
+              {"argv": ["codex", "--no-daemon", *surface_flags("codex"), "resume"], "how": "session not found: Codex's resume picker"}
     else:
         out = {"argv": None, "how": "a new shell"}
     print(json.dumps(out))

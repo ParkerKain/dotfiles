@@ -31,7 +31,7 @@ It runs the Python test discoveries, `node --test`, a syntax check of every mod 
 ## Shell
 
 - `.zshrc` sets the core environment and sources every file in `zsh/` (`CONFIG_ROOT` is `~`), so a new file in `zsh/` is active in the next shell.
-- `zsh/main.zshrc` has aliases and small functions. `zsh/fzf.zshrc` sets up fzf. `zsh/herdr-codex.zshrc` runs Codex with `--no-daemon` inside Herdr. `zsh/training.zshrc` has `new-training` and `train` for DevClarity training sessions, which use `gum` for prompts. `zsh/pi-profiles.zshrc` defines `pi-work` and `pi-personal` for the Pi coding agent (an npm global under nvm), and `.zshrc` wraps `pi` so a resumed session keeps its profile.
+- `zsh/main.zshrc` has aliases and small functions. `zsh/fzf.zshrc` sets up fzf. `zsh/herdr-codex.zshrc` starts `claude` and `codex` with the skills of the app the shell runs in (the kit's `agent-surface`), and runs Codex with `--no-daemon` inside Herdr. `zsh/training.zshrc` has `new-training` and `train` for DevClarity training sessions, which use `gum` for prompts. `zsh/pi-profiles.zshrc` defines `pi-work` and `pi-personal` for the Pi coding agent (an npm global under nvm), and `.zshrc` wraps `pi` so a resumed session keeps its profile.
 - `work_mac.zshrc`, `devclarity-mac.zshrc` and the other machine-only files are gitignored. Put machine-specific config in a gitignored file.
 
 ## Other config

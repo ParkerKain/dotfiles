@@ -970,6 +970,17 @@ touch "{ready}"
         self.assertIn("--label herdr.space=spNEW", calls)
         self.assertIn('tab.close {"id": "tbSHELL", "confirmed": true}', calls)
 
+    def test_a_job_starts_its_agent_with_the_herdr_plugin(self):
+        log = self.fake_herdr(spaces=[{"id": "sp1", "name": "Jobs", "tabs": []}])
+        surface = self.tmp / "bin/agent-surface"
+        surface.write_text("#!/bin/sh\necho \"[\\\"--flag-for\\\", \\\"$2-$4\\\"]\"\n")
+        surface.chmod(0o755)
+        for agent, start in (("claude", "claude"), ("codex", "codex --no-daemon")):
+            with self.subTest(agent=agent):
+                self.write(f"with-{agent}", f'repo = "{self.repo}"\nagent = "{agent}"\nprompt = "do it"\n')
+                self.job("run", f"with-{agent}")
+                self.assertIn(f"{start} --flag-for {agent}-herdr do it", log.read_text())
+
     def test_a_job_goes_in_its_named_space_when_it_exists(self):
         log = self.fake_herdr(spaces=[{"id": "spVAULT", "name": "devclarity-vault", "tabs": []}])
         self.write("vault", f'repo = "{self.repo}"\nagent = "claude"\nprompt = "x"\nspace = "devclarity-vault"\n')

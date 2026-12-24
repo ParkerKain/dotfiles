@@ -74,6 +74,20 @@ else:
 PATH = os.environ.get("JOB_PATH", PATH)  # tests point this at fake hc and herdr-app
 # Codex only sees Herdr when it runs its shell commands in-process.
 AGENTS = {"claude": ["claude"], "codex": ["codex", "--no-daemon"]}
+
+
+def agent_argv(agent):
+    """The command that starts `agent` in Herdr, with the flags that turn on the kit's Herdr plugin.
+    Without the kit's agent-surface (Omarchy) it is the plain command."""
+    try:
+        out = subprocess.run(["agent-surface", "flags", agent, "--surface", "herdr", "--json"],
+                             capture_output=True, text=True, timeout=10, env=clean_env())
+        flags = json.loads(out.stdout) if out.returncode == 0 else []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        flags = []
+    return [*AGENTS[agent], *flags]
+
+
 STATE = Path(os.environ.get("JOB_STATE_DIR", HOME / ".local/state/parker-jobs"))
 # One line per scheduled invocation: a start (job, session, address, ts), then a completion line with
 # the same session and ts (status, turn, duration, outcome, closed) when the runner waits, or a
@@ -385,7 +399,7 @@ def start_visible(job, prompt):
     # Let the app create the visible tab. Keep the task out of argv and the tab
     # creation request so Codex cannot receive it before placement is verified.
     tab_name = job.get("tab") or job["name"].replace("-", " ").capitalize()
-    argv = AGENTS[job["agent"]].copy()
+    argv = agent_argv(job["agent"])
     if job.get("approve_for_me"):
         argv.append("--approve-for-me")
     made = herdr_do("tab.new", {"space": space, "name": tab_name, "folder": job["repo"],
@@ -479,7 +493,7 @@ def run(args):
         space, placeholder = ensure_space(job.get("space") or "Jobs", job["repo"])
         if space:
             cmd += ["--label", f"herdr.space={space}"]
-        started = hc(*cmd, *AGENTS[job["agent"]], prompt)
+        started = hc(*cmd, *agent_argv(job["agent"]), prompt)
         addr = started.get("address", session)
         if placeholder:
             herdr_do("tab.close", {"id": placeholder, "confirmed": True})

@@ -125,6 +125,12 @@ class PluginFreshCheck(Base):
         self.assertIn("skills/a/SKILL.md", ctx.results[0]["detail"])
         self.assertTrue(ctx.results[0]["fix"].endswith("scripts/install-work-plugins.sh"))
 
+    def test_a_surface_plugin_in_the_kit_is_checked_too(self):
+        write(self.src.parent / "parker-herdr/plugin.json", '{"version": "0.1.0"}')
+        write(self.home / ".codex/plugins/cache/parker-kit/parker-herdr/0.0.9/plugin.json", '{"version": "0.0.9"}')
+        ctx = self.run_check("plugin-fresh")
+        self.assertEqual(self.statuses(ctx, "plugin-fresh"), [("ok", "parker-work in Codex"), ("fail", "parker-herdr in Codex")])
+
     def test_a_missing_version_fails(self):
         write(self.src / "plugin.json", '{"version": "1.2.4"}')
         ctx = self.run_check("plugin-fresh")
