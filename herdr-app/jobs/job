@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""job - scheduled agent jobs and hooks for this machine, run as Herdr sessions.
+"""job - scheduled agent jobs and hooks for this machine, run as Herdr or Pi Roam sessions.
 
 Each machine lists its own job sources in herdr-app/machines/<machine>.toml
 ([jobs] sources), so work jobs live on the work Mac and personal jobs on
@@ -22,6 +22,14 @@ A source folder holds TOML files of two kinds:
         `check` (do the work now) and `status` (JSON: {ok, hooks: [{last_check,
         last_trigger}]}). The engine schedules `check` every interval.
 
+  Either kind can say surface = "roam" to open its sessions in Pi Roam, listed under
+  its Jobs session. Without it they open in Herdr. A definition has one surface, so
+  an event never opens two sessions. With surface = "roam" a definition can also set
+        model, thinking          which model (codex needs one; claude has its default)
+        max_per_hour (10), max_per_day (24)   sessions it may open. Past that a hook's
+        events wait for a later check, and a scheduled job tries again for 30 minutes.
+  A hook also takes agent there ("claude" by default).
+
 Scheduling uses launchd on macOS and systemd user timers on Linux. Nothing here
 is a daemon: the scheduler fires `job run` or `job check`.
 
@@ -42,6 +50,10 @@ skip line when a pause stopped it. hooks.jsonl has one line per hook check
   job run <name> [--wait]   start a job now (--wait: block until it stops working;
                             close_when_done = true in the job also exits it after an ok run)
   job check <hook>          run a hook's check now
+  job open <hook> --key <event> --title <name> --folder <path>
+                            for a hook's script: open the event's session in Pi Roam, with the
+                            task on stdin. Prints {ok, session}, {ok, surface: "herdr"} when the
+                            hook opens its own in Herdr, or {ok: false, waiting: true, error}
   job pause | resume        stop or restart scheduled jobs and hooks (for demos);
                             a run started by hand (--force) still goes.
                             --by <who> tags the pause; resume --by <who> only lifts a
@@ -60,6 +72,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import machine  # noqa: E402
+sys.path.insert(0, str(HERE))
+import roam  # noqa: E402
 
 machine.need_tomllib()
 import tomllib  # noqa: E402
@@ -110,6 +124,9 @@ POLL = float(os.environ.get("JOB_POLL_SECONDS", "1"))
 SCREEN_TIMEOUT = float(os.environ.get("JOB_SCREEN_TIMEOUT", "10"))  # seconds screen_text waits on hc read
 # How long a keep run waits out a blocked session (a permission or input prompt), in polls: 12 hours.
 KEEP_BLOCKED_POLLS = 12 * 3600
+# How long a scheduled run keeps asking a Pi Roam that is closed or at a limit, and how long it waits
+# for a session's first answer once nothing works there, in polls.
+ROAM_POLLS, ROAM_SILENT_POLLS = 1800, 600
 # Tests and dry runs set this to "none" so nothing is loaded into the real scheduler.
 SCHEDULER = os.environ.get("JOB_SCHEDULER") or ("systemd" if LINUX else "launchd")
 
@@ -190,6 +207,7 @@ def checked(item):
                            or item.get("require_visible") is not True
                            or name not in {"household-budget", "weekly-finances"}):
         raise DefError(f"{name}: approve_for_me is only supported for visible Codex jobs household-budget and weekly-finances")
+    check_surface(item)
     if item["kind"] == "hook":
         item["script"] = (path.parent / item["check"]).resolve()
         if not item["script"].exists():
@@ -219,6 +237,27 @@ def checked(item):
         if any(d not in range(1, 8) for d in sched.get("weekdays") or []):
             raise DefError(f"{name}: weekdays are 1 (Monday) to 7 (Sunday)")
     return item
+
+
+def check_surface(item):
+    """Where the definition's sessions open: item["surface"] is "herdr" or "roam" after this."""
+    name = item["name"]
+    if item.setdefault("surface", "herdr") not in ("herdr", "roam"):
+        raise DefError(f'{name}: surface must be "herdr" or "roam"')
+    extra = [k for k in ("model", "thinking", "max_per_hour", "max_per_day") if k in item]
+    if item["surface"] == "herdr":
+        if extra:
+            raise DefError(f'{name}: {", ".join(extra)} only works with surface = "roam"')
+        return
+    if item.get("require_visible") or item.get("approve_for_me"):
+        raise DefError(f"{name}: require_visible and approve_for_me are Herdr's, so they can't go with surface = \"roam\"")
+    if item.get("agent", "claude") not in AGENTS:
+        raise DefError(f"{name}: agent must be one of {', '.join(AGENTS)}")
+    if item.get("agent") == "codex" and not item.get("model"):
+        raise DefError(f'{name}: a codex job with surface = "roam" needs a model, because Pi\'s own agent runs it')
+    for key, most in (("max_per_hour", 30), ("max_per_day", 200)):
+        if key in item and (type(item[key]) is not int or not 1 <= item[key] <= most):
+            raise DefError(f"{name}: {key} must be a whole number from 1 to {most}")
 
 
 def all_items():
@@ -485,6 +524,9 @@ def run(args):
         prompt += ("\n\n## Recording the outcome\n\n" + ask +
                    "The job runner records that line and leaves this session open for me to review. "
                    "The file is separate from your final reply, which still ends as asked above.\n")
+    if job["surface"] == "roam":
+        run_in_roam(job, prompt, outcome, started_at, wait=args.wait, by_hand=args.force)
+        return
     if require_visible:
         addr = session = start_visible(job, prompt)
     else:
@@ -550,6 +592,97 @@ def run(args):
         record(job["name"], session, addr, ts=int(started_at), status=status, turn=turn,
                duration=int(time.time() - started_at), outcome=result["outcome"], closed=result["closed"])
     print(json.dumps(result))
+
+
+def run_in_roam(job, prompt, outcome, started_at, wait, by_hand):
+    """run() for a job with surface = "roam": the same records, with Pi Roam's session instead of Herdr's."""
+    name, ts = job["name"], int(started_at)
+    close, keep = bool(job.get("close_when_done")), job.get("outcome") == "keep"
+    how = started_by("job", name)
+    title = job.get("tab") or name.replace("-", " ").capitalize()
+    give_up = time.monotonic() + ROAM_POLLS * POLL
+    while True:
+        try:
+            # One key for every try, so a try whose answer got lost doesn't open a second session.
+            session = roam.open_session(job, f"{started_at:.3f}", title, prompt, job["repo"])
+            break
+        except roam.Waiting as exc:
+            if not by_hand and time.monotonic() < give_up:
+                time.sleep(30 * POLL)
+                continue
+            why = str(exc)
+        except roam.RoamError as exc:
+            why = str(exc)
+        record(name, None, None, ts=ts, skipped=why, surface="roam", **how)
+        print(json.dumps({"session": None, "started": False, "why": why}))
+        sys.exit(2)
+    expect = "close" if close else "keep" if keep else None
+    record(name, session, None, ts=ts, surface="roam", **({"expect": expect} if expect else {}), **how)
+    result = {"session": session, "surface": "roam", "started": True}
+    if wait or close or keep:
+        status = result["status"] = wait_in_roam(session, started_at)
+        if close or keep or status == "error":
+            line = ensure_outcome(outcome, status, None, time.time() - started_at)
+            closed = False
+            if close and line.lower().startswith("ok"):
+                try:
+                    kept = roam.close(session)
+                    closed = kept is None
+                except (roam.Waiting, roam.RoamError) as exc:
+                    kept = str(exc)
+                if kept:
+                    result["kept"] = kept
+            result |= {"outcome": line, "closed": closed}
+            record(name, session, None, ts=ts, surface="roam", status=status, duration=int(time.time() - started_at),
+                   outcome=line, closed=closed)
+    print(json.dumps(result))
+
+
+def wait_in_roam(session, started_at):
+    """How the session's first run ended: done, error, gone (archived), blocked after 12 hours of waiting
+    for Parker, or not-started when nothing works in it and it never answered."""
+    give_up = time.monotonic() + KEEP_BLOCKED_POLLS * POLL
+    silent_since = None
+    while True:
+        try:
+            status, answered = roam.state(session)
+        except (roam.Waiting, roam.RoamError):  # closed, restarting or without Panels; the run goes on when it is back
+            status, answered = None, 0
+        now = time.monotonic()
+        if status in ("error", "gone") or (status == "done" and answered >= started_at):
+            return status
+        silent_since = (silent_since or now) if status == "done" else None
+        if silent_since and now - silent_since > ROAM_SILENT_POLLS * POLL:
+            return "not-started"
+        if now > give_up:
+            return status or "unknown"
+        time.sleep(5 * POLL)
+
+
+def open_event(args):
+    """`job open`: the session of one event of a hook, for the hook's script."""
+    hook = load(args.name)
+    if hook["kind"] != "hook":
+        die(f"{hook['name']} is a job; use `job run {hook['name']}`")
+    if hook["surface"] == "herdr":
+        print(json.dumps({"ok": True, "surface": "herdr"}))
+        return
+    try:
+        session = roam.open_session(hook, args.key, args.title, sys.stdin.read(), machine.expand(args.folder))
+        print(json.dumps({"ok": True, "surface": "roam", "session": session}))
+    except roam.Waiting as exc:
+        print(json.dumps({"ok": False, "waiting": True, "error": str(exc)}))
+    except roam.RoamError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        sys.exit(1)
+
+
+def roam_state(session):
+    """A Pi Roam session's state for `job status` and `job missed`, "unknown" when Pi Roam doesn't say."""
+    try:
+        return roam.state(session)[0]
+    except (roam.Waiting, roam.RoamError):
+        return "unknown"
 
 
 def outcome_file(name):
@@ -660,7 +793,9 @@ def python():
 
 
 def hook_script(hook, *args, timeout):
-    return subprocess.run([python(), str(hook["script"]), *args], capture_output=True, text=True, timeout=timeout)
+    # The script opens Pi Roam sessions through this same engine (`job open`).
+    env = {**os.environ, "JOB_ENGINE": str(HERE / "job")}
+    return subprocess.run([python(), str(hook["script"]), *args], capture_output=True, text=True, timeout=timeout, env=env)
 
 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/\s?#'\"<>]+)[^\s\"<>]*", re.I)
@@ -758,7 +893,7 @@ def check(args):
 
 def hook_status(hook):
     row = {"name": hook["name"], "title": hook.get("title") or hook["name"].replace("-", " ").capitalize(),
-           "interval": hook["interval"], "loaded": scheduler().loaded(hook["name"], "hook"),
+           "surface": hook["surface"], "interval": hook["interval"], "loaded": scheduler().loaded(hook["name"], "hook"),
            "last_check": None, "last_trigger": None, "error": None}
     try:
         out = hook_script(hook, "status", timeout=20)
@@ -1054,12 +1189,14 @@ def job_status(job, last, lines=(), offset=0):
     sched = job.get("schedule")
     loaded = scheduler().loaded(job["name"], "job")
     due = next_run(sched, time.time() - offset) if sched else None
-    row = {"name": job["name"], "error": None, "agent": job["agent"], "repo": job["repo"],
+    row = {"name": job["name"], "surface": job["surface"], "error": None, "agent": job["agent"], "repo": job["repo"],
            "times": times_of(sched) if sched else [], "weekdays": (sched or {}).get("weekdays") or [],
            "next": due + offset if due else None, "next_scheduled": due, "loaded": loaded, "last": None,
            "keep": job.get("outcome") == "keep", "outcome": last_outcome(job["name"], lines)}
     run_ = last.get(job["name"])
-    if run_:
+    if run_ and run_.get("surface") == "roam":
+        row["last"] = {"ts": run_["ts"], "session": run_["session"], "address": None, "state": roam_state(run_["session"])}
+    elif run_:
         info = hc("get", run_["session"], check=False)
         live = info.get("state") == "live"
         state = (info.get("status") or {}).get("state") if live else None
@@ -1250,7 +1387,12 @@ def missed(days=7, now=None):
             due_kind = r.get("expect") or ("close" if job.get("close_when_done") and r["ts"] >= COMPLETION_SINCE else None)
             if not due_kind or now - r["ts"] < 3600:
                 continue
-            info = hc("get", r["session"], check=False)
+            if r.get("surface") == "roam":
+                if roam_state(r["session"]) in ("working", "blocked"):
+                    continue  # still going
+                info = {}
+            else:
+                info = hc("get", r["session"], check=False)
             if info.get("state") == "live" and (info.get("status") or {}).get("state") in ("working", "blocked"):
                 continue  # still going
             item = {"job": name, "kind": "no-completion", "session": r["session"], "started": r["ts"],
@@ -1273,7 +1415,7 @@ def skipped_during(since):
     shift = (clock_state(lines, list(items.values()))[1] or {}).get("seconds", 0)
     jobs = []
     for r in lines:
-        if r.get("skipped") and r["ts"] >= since:
+        if r.get("skipped") == "paused" and r["ts"] >= since:
             sched = (items.get(r["job"]) or {}).get("schedule")
             slot = nearest_slot(sched, r["ts"] - shift) if sched else None
             jobs.append({"job": r["job"], "at": r["ts"], "slot": slot})
@@ -1392,6 +1534,10 @@ def main():
     r.add_argument("--force", action="store_true", help="run even while jobs are paused")
     c = sub.add_parser("check"); c.add_argument("name")
     c.add_argument("--force", action="store_true", help="check even while jobs are paused")
+    o = sub.add_parser("open", help="for a hook's script: open an event's session in Pi Roam, the task on stdin")
+    o.add_argument("name")
+    for flag, what in (("key", "the event's own id"), ("title", "the session's name"), ("folder", "where it works")):
+        o.add_argument(f"--{flag}", required=True, help=what)
     for name in ("unit", "install", "uninstall"):
         sub.add_parser(name).add_argument("name")
     sub.add_parser("refresh").add_argument("--check", action="store_true", help="report, change nothing")
@@ -1408,13 +1554,16 @@ def main():
                 print(f"{item['name']:<24} {item['kind']:<5} broken: {item['error']}")
                 continue
             where = item.get("repo") or str(item["script"])
-            print(f"{item['name']:<24} {item['kind']:<5} {item.get('agent', ''):<7} {describe(item):<22} {where}")
+            print(f"{item['name']:<24} {item['kind']:<5} {item.get('agent', ''):<7} {describe(item):<22} {where}"
+                  + ("  (opens in Pi Roam)" if item["surface"] == "roam" else ""))
     elif args.cmd == "status":
         status()
     elif args.cmd == "run":
         run(args)
     elif args.cmd == "check":
         check(args)
+    elif args.cmd == "open":
+        open_event(args)
     elif args.cmd == "pause":
         PAUSED.parent.mkdir(parents=True, exist_ok=True)
         # An existing pause keeps its owner, so a demo never lifts a pause made by hand.

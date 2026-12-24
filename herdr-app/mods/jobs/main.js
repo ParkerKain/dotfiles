@@ -213,7 +213,7 @@ export default class Jobs extends View {
           .child(div().id(`run-${job.name}`).px(4).cursor_pointer().text_color(starting ? t.dim : t.accent).child("▶")
             .on_click((_e, cx) => { cx.stop_propagation(); this.start(job, cx); })))
         .child(h_flex().gap(8).text_color(t.muted)
-          .child(div().flex_1().min_w(0).truncate().child(`${schedule(job)} · ${job.agent}`))
+          .child(div().flex_1().min_w(0).truncate().child(`${schedule(job)} · ${job.agent}${job.surface === "roam" ? " · Pi Roam" : ""}`))
           .when(job.times.length && !job.loaded, (el) => el.child(div().text_color(t.blocked).child("not loaded"))))
         .when(job.error, (el) => el.child(div().text_color(t.blocked).child(job.error)))
         .child(h_flex().gap(8).text_color(t.dim)
@@ -238,11 +238,11 @@ export default class Jobs extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.hookAction(hook, "check", cx); }))
           .child(div().id(`hook-toggle-${hook.name}`).px(4).cursor_pointer().text_color(t.muted).child(hook.loaded ? "Turn off" : "Turn on")
             .on_click((_e, cx) => { cx.stop_propagation(); this.hookAction(hook, hook.loaded ? "uninstall" : "install", cx); })))
-        .child(div().text_color(t.muted).child(`Checks every ${hook.interval / 60} minutes`))
+        .child(div().text_color(t.muted).child(`Checks every ${hook.interval / 60} minutes${hook.surface === "roam" ? " · opens in Pi Roam" : ""}`))
         .when(hook.error, (el) => el.child(div().text_color(t.blocked).child(hook.error)))
         .child(div().text_color(check?.state === "error" ? t.blocked : t.dim).child(checkText))
         .child(div().text_color(t.dim).child(fireText)
-          .when(fired?.address, (el) => el.cursor_pointer().on_click(() => run("agent.focus", { terminal: fired.address }))));
+          .when(fired?.address && hook.surface !== "roam", (el) => el.cursor_pointer().on_click(() => run("agent.focus", { terminal: fired.address }))));
     };
     return v_flex().id("jobs").track_focus(this.handle).size_full().min_h(0).bg(props()?.glass ? t.chrome : t.background).text_size(12)
       .on_key_down((e, cx) => { if (!this.hinting) return; this.hintKey(e.key, cx); cx.stop_propagation(); cx.notify(); })
