@@ -22,8 +22,8 @@ A source folder holds TOML files of two kinds:
         `check` (do the work now) and `status` (JSON: {ok, hooks: [{last_check,
         last_trigger}]}). The engine schedules `check` every interval.
 
-  Either kind can say surface = "roam" to open its sessions in Pi Roam, listed under
-  its Jobs session. Without it they open in Herdr. A definition has one surface, so
+  Either kind can say surface = "roam" to open its sessions in Pi Roam, in the
+  Jobs folder of its session list. Without it they open in Herdr. A definition has one surface, so
   an event never opens two sessions. With surface = "roam" a definition can also set
         model, thinking          which model (codex needs one; claude has its default)
         max_per_hour (10), max_per_day (24)   sessions it may open. Past that a hook's
