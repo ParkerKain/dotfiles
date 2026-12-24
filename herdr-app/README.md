@@ -48,11 +48,17 @@ Pass `--kit-root /path/to/kit-worktree` to refresh kit copies in the same run.
 
 ## Jobs and hooks
 
-`jobs/job` runs scheduled agent jobs and hooks as Herdr sessions, and the Jobs panel (`mods/jobs`) shows them. Each machine reads only the sources in its manifest's `[jobs]`, so work jobs and hooks (parker-agent-kit `jobs/defs/`) stay on the Mac and personal jobs (`machines/omarchy/jobs/`) stay on Omarchy.
+`jobs/job` runs scheduled agent jobs and hooks as Herdr or Pi Roam sessions, and the Jobs panel (`mods/jobs`) shows them. Each machine reads only the sources in its manifest's `[jobs]`, so work jobs and hooks (parker-agent-kit `jobs/defs/`) stay on the Mac and personal jobs (`machines/omarchy/jobs/`) stay on Omarchy.
 
 - A job file has `repo`, `agent` (`claude` or `codex`), `prompt` or `prompt_file`, and an optional `[schedule]` (`times = ["07:00"]`, optional `weekdays` with 1 = Monday). Its session opens in the Herdr space named by `space` (default `Jobs`, created when missing), so any first-run question it asks is visible.
 - Jobs marked `require_visible = true` start only in an existing local Herdr space. On Linux the runner opens Herdr if needed when a Wayland desktop session is available. If it can't verify the tab in that space, it withholds the prompt.
 - A hook file has `check = "<script>"` and `interval = <seconds>`. The script answers `check` and `status` (JSON `{ok, hooks: [{last_check, last_trigger}]}`), and the engine schedules the check.
+- `surface = "roam"` in a job or hook file opens its sessions in Pi Roam, listed under its Jobs session. Without the line they open in Herdr. A definition has one surface, so an event never opens a session in both.
+  - Pi Roam has to run with the Panels plugin (pi-roam-panels). `jobs/roam.py` asks it over the socket in Pi's data folder.
+  - The file can then also set `model`, `thinking`, `max_per_hour` (10) and `max_per_day` (24). A `codex` job needs a `model`, because Pi's own agent runs it.
+  - When Pi Roam is closed or a limit is reached, a scheduled job keeps asking for 30 minutes and a hook's event waits for the next check. A run by hand says why at once.
+  - `require_visible` and `approve_for_me` work only in Herdr.
+- `job open <hook> --key=<event id> --title=<name> --folder=<path>`, with the task on stdin, is how a hook script opens its session. It prints `{ok, surface, session}`, or `surface: "herdr"` alone when the script should open it in Herdr itself. The same key never opens a second session.
 - `job install <name>` writes a launchd plist on macOS (`com.parker.job.<name>`, `com.parker.hook.<name>`) or a systemd user timer on Linux (`parker-job-<name>`, `parker-hook-<name>`). The panel's Turn on and Turn off do the same.
 - `job pause` and `job resume` (the panel's Pause button, and demo mode) make scheduled runs and checks skip. `job pause --until 2h` (or `HH:MM`, or `YYYY-MM-DD HH:MM`) lifts itself at that time. Each skipped run is recorded, and `job resume` (and the panel after Resume) lists the slots the pause skipped. It starts none of them; `job run <name> --force` runs one by hand.
 - `close_when_done = true` asks the agent to write one outcome line to `~/.local/state/parker-jobs/<job>.outcome`, records it and exits the session after `ok`. `outcome = "keep"` asks for the same line, waits for the turn to end (through a permission or input prompt for up to 12 hours), records it and leaves the session open for review. The weekly reviews use it.
