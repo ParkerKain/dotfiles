@@ -40,6 +40,7 @@ class ReviveTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(revive.launch_argv({"argv": wrapped(kind, *flags)}), [kind])
                 self.assertEqual(revive.launch_argv({"argv": [kind, *flags, "Do it"]}), [kind, "Do it"])
+                self.assertEqual(revive.launch_argv({"argv": ["env", "PATH=/bin", "AGENT_HARNESS=x", kind, *flags, "a=b"]}), [kind, "a=b"])
 
     def test_prompt_mentions_other_agent(self):
         for argv, expected in [

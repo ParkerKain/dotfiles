@@ -8,9 +8,10 @@ from pathlib import Path
 
 RC = Path(__file__).resolve().parents[2] / "zsh/herdr-codex.zshrc"
 AGENT = '#!/bin/sh\necho "$(basename "$0")|${AGENT_SURFACE:-}|${AGENT_HARNESS:-}|$*"\n'
-# Stands in for the kit's command: `get surface` answers $FAKE, `flags <agent> --surface <where>` prints two lines.
+# Stands in for the kit's command: `get surface` answers $FAKE, `flags` and `env <agent> --surface <where>` print two lines.
 SURFACE = """#!/bin/sh
 if [ "$1" = get ]; then echo "$FAKE"; exit; fi
+if [ "$1" = env ]; then echo "AGENT_SURFACE=$4"; echo "AGENT_HARNESS=$2"; exit; fi
 [ "$4" = terminal ] || printf '%s\\n%s\\n' --plug "$2 for $4"
 """
 

@@ -77,15 +77,17 @@ AGENTS = {"claude": ["claude"], "codex": ["codex", "--no-daemon"]}
 
 
 def agent_argv(agent):
-    """The command that starts `agent` in Herdr, with the flags that turn on the kit's Herdr plugin.
-    Without the kit's agent-surface (Omarchy) it is the plain command."""
-    try:
-        out = subprocess.run(["agent-surface", "flags", agent, "--surface", "herdr", "--json"],
-                             capture_output=True, text=True, timeout=10, env=clean_env())
-        flags = json.loads(out.stdout) if out.returncode == 0 else []
-    except (OSError, ValueError, subprocess.SubprocessError):
-        flags = []
-    return [*AGENTS[agent], *flags]
+    """The command that starts `agent` in Herdr, with the flags that turn on the kit's Herdr plugin and the
+    variables that name the app and agent. Without the kit's agent-surface (Omarchy) it is the plain command."""
+    def ask(what):
+        try:
+            out = subprocess.run(["agent-surface", what, agent, "--surface", "herdr", "--json"],
+                                 capture_output=True, text=True, timeout=10, env=clean_env())
+            return json.loads(out.stdout) if out.returncode == 0 else []
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return []
+    marks = ask("env")
+    return [*(["env", *marks] if marks else []), *AGENTS[agent], *ask("flags")]
 
 
 STATE = Path(os.environ.get("JOB_STATE_DIR", HOME / ".local/state/parker-jobs"))

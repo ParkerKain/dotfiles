@@ -44,6 +44,10 @@ def launch_argv(info):
     argv = info.get("argv") or []
     if len(argv) >= 5 and argv[2] == '\"$@\"; exec \"$0\" -li':
         argv = argv[4:]
+    if argv[:1] == ["env"]:
+        argv = argv[1:]
+        while argv and re.match(r"[A-Za-z_]\w*=", argv[0]):
+            argv = argv[1:]
     # The launchers' plugin flags sit before the prompt. Without them a session with no prompt still reads as one.
     for i in range(len(argv) - 1):
         if (argv[i] == "--settings" and argv[i + 1].startswith('{"env":{"AGENT_SURFACE"')) or \

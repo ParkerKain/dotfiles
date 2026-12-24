@@ -11,7 +11,7 @@
 # launcher, which starts agents through `zsh -lic`.
 _agent_on_surface() { # _agent_on_surface claude|codex <args...>
   local agent=$1 where; shift
-  local -a flags
+  local -a flags marks
   where=$(command agent-surface get surface 2>/dev/null)
   if [[ $where == (herdr|terminal) ]]; then
     # A caller that passes its own --settings (herdr-delegate) already chose the plugins.
@@ -19,7 +19,8 @@ _agent_on_surface() { # _agent_on_surface claude|codex <args...>
       flags=("${(@f)$(command agent-surface flags $agent --surface $where 2>/dev/null)}")
       flags=(${flags:#})
     fi
-    AGENT_SURFACE=$where AGENT_HARNESS=$agent command $agent "${flags[@]}" "$@"
+    marks=("${(@f)$(command agent-surface env $agent --surface $where 2>/dev/null)}")
+    command env "${(@)marks:#}" $agent "${flags[@]}" "$@"
   else
     command $agent "$@"
   fi
