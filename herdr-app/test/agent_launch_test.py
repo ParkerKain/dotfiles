@@ -30,9 +30,19 @@ class AgentLaunch(unittest.TestCase):
         env = {"PATH": f"{self.bin}{os.pathsep}/usr/bin:/bin", "HOME": self.tmp.name, "FAKE": where}
         if socket:
             env["HC_TERMINAL_SOCKET"] = "x"
-        out = subprocess.run(["zsh", "-fc", f"source {RC}; {command}"], capture_output=True, text=True, env=env)
-        self.assertEqual(out.stderr, "")
-        return out.stdout.strip()
+        # An agent's shell sources a snapshot of the functions, without those whose names start with an underscore.
+        snapshot = self.bin / "snapshot.sh"
+        subprocess.run(["zsh", "-fc", f"source {RC}; functions ${{(k)functions:#_*}} > {snapshot}"], check=True, env=env)
+        typed, agents = (subprocess.run(["zsh", "-fc", f"source {rc}; {command}"], capture_output=True, text=True, env=env)
+                         for rc in (RC, snapshot))
+        self.assertEqual(typed.stderr, "")
+        self.assertEqual((agents.stdout, agents.stderr), (typed.stdout, typed.stderr), "differs in an agent's shell")
+        return typed.stdout.strip()
+
+    def test_exit_codes_pass_through(self):
+        (self.bin / "claude").write_text("#!/bin/sh\nexit 3\n")
+        for where in ("terminal", "roam"):
+            self.assertEqual(self.run_it("claude hi; echo $?; claude mcp; echo $?", where), "3\n3")
 
     def test_herdr_turns_the_plugin_on(self):
         self.assertEqual(self.run_it("claude 'a  b'", "herdr", True), "claude|herdr|claude|--plug claude for herdr a  b")

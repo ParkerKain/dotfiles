@@ -9,9 +9,21 @@
 # nest its children and the kit's herdr-delegate hook can't route subagents to panes
 # (`hc --skill`: "Codex must run with --no-daemon"). Covers typed commands and the session
 # launcher, which starts agents through `zsh -lic`.
-_agent_on_surface() { # _agent_on_surface claude|codex <args...>
-  local agent=$1 where; shift
+#
+# One body for both names, with no helper function: Claude Code's shell keeps `claude` and `codex` from here but drops
+# functions whose names start with an underscore.
+claude codex() {
+  local agent=${funcstack[1]} where
   local -a flags marks
+  case "$agent ${1-}" in
+    # Subcommands take their own flags and start no session.
+    claude\ (accept-program|agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade)|\
+    codex\ (login|logout|mcp|plugin|features|update|doctor|completion))
+      command $agent "$@"; return ;;
+  esac
+  if [[ $agent == codex && -n "${HC_TERMINAL_SOCKET-}" && ${@[(Ie)--no-daemon]} -eq 0 ]]; then
+    set -- --no-daemon "$@"
+  fi
   where=$(command agent-surface get surface 2>/dev/null)
   if [[ $where == (herdr|terminal) ]]; then
     # A caller that passes its own --settings (herdr-delegate) already chose the plugins.
@@ -23,25 +35,5 @@ _agent_on_surface() { # _agent_on_surface claude|codex <args...>
     command env "${(@)marks:#}" $agent "${flags[@]}" "$@"
   else
     command $agent "$@"
-  fi
-}
-
-claude() {
-  case "${1-}" in
-    # Subcommands take their own flags and start no session.
-    accept-program|agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade)
-      command claude "$@" ;;
-    *) _agent_on_surface claude "$@" ;;
-  esac
-}
-
-codex() {
-  case "${1-}" in
-    login|logout|mcp|plugin|features|update|doctor|completion) command codex "$@"; return ;;
-  esac
-  if [[ -n "${HC_TERMINAL_SOCKET-}" && ${@[(Ie)--no-daemon]} -eq 0 ]]; then
-    _agent_on_surface codex --no-daemon "$@"
-  else
-    _agent_on_surface codex "$@"
   fi
 }
