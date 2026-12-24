@@ -28,7 +28,8 @@ A source folder holds TOML files of two kinds:
         model, thinking          which model (codex needs one; claude has its default)
         max_per_hour (10), max_per_day (24)   sessions it may open. Past that a hook's
         events wait for a later check, and a scheduled job tries again for 30 minutes.
-  A hook also takes agent there ("claude" by default).
+  A hook also takes agent there ("claude" by default). A hook that only does its work
+  and never opens a session says surface = "none".
 
 Scheduling uses launchd on macOS and systemd user timers on Linux. Nothing here
 is a daemon: the scheduler fires `job run` or `job check`.
@@ -240,12 +241,14 @@ def checked(item):
 
 
 def check_surface(item):
-    """Where the definition's sessions open: item["surface"] is "herdr" or "roam" after this."""
+    """Where the definition's sessions open: item["surface"] is "herdr", "roam" or, for a hook that opens none, "none"."""
     name = item["name"]
-    if item.setdefault("surface", "herdr") not in ("herdr", "roam"):
-        raise DefError(f'{name}: surface must be "herdr" or "roam"')
+    if item.setdefault("surface", "herdr") not in ("herdr", "roam", "none"):
+        raise DefError(f'{name}: surface must be "herdr" or "roam", or "none" for a hook that opens no session')
+    if item["surface"] == "none" and item["kind"] != "hook":
+        raise DefError(f'{name}: surface = "none" is for hooks, because a job always opens a session')
     extra = [k for k in ("model", "thinking", "max_per_hour", "max_per_day") if k in item]
-    if item["surface"] == "herdr":
+    if item["surface"] != "roam":
         if extra:
             raise DefError(f'{name}: {", ".join(extra)} only works with surface = "roam"')
         return
@@ -667,6 +670,9 @@ def open_event(args):
     if hook["surface"] == "herdr":
         print(json.dumps({"ok": True, "surface": "herdr"}))
         return
+    if hook["surface"] == "none":
+        print(json.dumps({"ok": False, "error": f"{hook['name']} says surface = \"none\", so it can't open a session"}))
+        sys.exit(1)
     try:
         session = roam.open_session(hook, args.key, args.title, sys.stdin.read(), machine.expand(args.folder))
         print(json.dumps({"ok": True, "surface": "roam", "session": session}))
@@ -1555,7 +1561,7 @@ def main():
                 continue
             where = item.get("repo") or str(item["script"])
             print(f"{item['name']:<24} {item['kind']:<5} {item.get('agent', ''):<7} {describe(item):<22} {where}"
-                  + ("  (opens in Pi Roam)" if item["surface"] == "roam" else ""))
+                  + {"roam": "  (opens in Pi Roam)", "none": "  (opens no session)"}.get(item["surface"], ""))
     elif args.cmd == "status":
         status()
     elif args.cmd == "run":

@@ -200,6 +200,17 @@ class RoamJobTest(unittest.TestCase):
             pi.close()
             (self.tmp / "pi/server.sock").unlink()
 
+    def test_a_hook_can_say_it_opens_no_session(self):
+        self.hook('surface = "none"')
+        pi = self.pi()
+        row, = json.loads(self.job("status").stdout)["hooks"]
+        self.assertEqual((row["surface"], row["title"]), ("none", "Mail"))
+        self.assertIn("(opens no session)", self.job("list").stdout)
+        out = self.open(check=False)
+        self.assertEqual((out.returncode, json.loads(out.stdout)["ok"]), (1, False))
+        self.assertEqual(pi.asked, [])
+        self.assertFalse(self.herdr.exists())
+
     def test_an_event_that_has_to_wait_is_no_failure(self):
         self.hook()
         self.assertEqual(json.loads(self.open().stdout), {"ok": False, "waiting": True, "error": "Pi Roam isn't open"})
@@ -224,6 +235,7 @@ class RoamJobTest(unittest.TestCase):
     def test_a_definition_that_mixes_surfaces_is_refused(self):
         for more, surface, why in (
                 ("", 'surface = "both"', 'surface must be "herdr" or "roam"'),
+                ("", 'surface = "none"', "is for hooks"),
                 ('model = "opus"', "", 'model only works with surface = "roam"'),
                 ("require_visible = true", 'surface = "roam"', "are Herdr's"),
                 ("max_per_hour = 31", 'surface = "roam"', "from 1 to 30"),
