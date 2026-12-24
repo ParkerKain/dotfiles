@@ -57,12 +57,16 @@ def ask(command, args, timeout=60):
     raise Waiting("Pi Roam is still starting")
 
 
-def open_session(item, key, name, task, folder):
-    """Open the session of one event of `item`; the first one's again for a key that came before."""
+def open_session(item, key, name, task, folder, ops_project=None):
+    """Open the session of one event of `item`; the first one's again for a key that came before.
+
+    `ops_project`: the Ops project it is for, so that it opens under that client. Panels decides if it knows it."""
     args = {"definition": item["name"], "key": key, "name": name[:200], "task": task,
             "agent": item.get("agent", "claude"), "folder": str(folder),
             "perHour": item.get("max_per_hour", PER_HOUR), "perDay": item.get("max_per_day", PER_DAY)}
     args |= {k: item[k] for k in ("model", "thinking") if k in item}
+    if ops_project:
+        args["opsProject"] = ops_project
     opened = ask("job-open", args)
     if opened["kind"] == "waiting":
         raise Waiting(opened["why"])

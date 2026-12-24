@@ -674,7 +674,8 @@ def open_event(args):
         print(json.dumps({"ok": False, "error": f"{hook['name']} says surface = \"none\", so it can't open a session"}))
         sys.exit(1)
     try:
-        session = roam.open_session(hook, args.key, args.title, sys.stdin.read(), machine.expand(args.folder))
+        session = roam.open_session(hook, args.key, args.title, sys.stdin.read(), machine.expand(args.folder),
+                                    args.ops_project)
         print(json.dumps({"ok": True, "surface": "roam", "session": session}))
     except roam.Waiting as exc:
         print(json.dumps({"ok": False, "waiting": True, "error": str(exc)}))
@@ -1544,6 +1545,7 @@ def main():
     o.add_argument("name")
     for flag, what in (("key", "the event's own id"), ("title", "the session's name"), ("folder", "where it works")):
         o.add_argument(f"--{flag}", required=True, help=what)
+    o.add_argument("--ops-project", help="the Ops project id it is for: the session opens under that client")
     for name in ("unit", "install", "uninstall"):
         sub.add_parser(name).add_argument("name")
     sub.add_parser("refresh").add_argument("--check", action="store_true", help="report, change nothing")

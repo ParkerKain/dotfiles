@@ -191,6 +191,13 @@ class RoamJobTest(unittest.TestCase):
             "definition": "mail", "key": "m1", "name": "Hello", "task": "Review it.", "agent": "claude",
             "folder": str(self.tmp), "perHour": 4, "perDay": 9, "model": "opus", "thinking": "low"})])
 
+    def test_an_event_with_an_ops_project_says_so(self):
+        self.hook()
+        pi = self.pi()
+        self.assertTrue(json.loads(self.job("open", "mail", "--key", "m2", "--title", "Hi", "--folder", str(self.tmp),
+                                            "--ops-project=77", stdin="Review it.").stdout)["ok"])
+        self.assertEqual(pi.asked[0][1]["opsProject"], "77")
+
     def test_a_hook_in_herdr_never_reaches_roam(self):
         for more in ("", 'surface = "herdr"'):
             self.hook(more)
