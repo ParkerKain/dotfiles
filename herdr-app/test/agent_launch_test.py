@@ -53,6 +53,12 @@ class AgentLaunch(unittest.TestCase):
         self.assertEqual(self.run_it("claude --settings x hi", "herdr", True), "claude|herdr|claude|--settings x hi")
         self.assertEqual(self.run_it("claude --settings=x hi", "herdr", True), "claude|herdr|claude|--settings=x hi")
 
+    def test_no_arguments_work_in_a_shell_that_rejects_unset_parameters(self):
+        for where in ("terminal", "herdr", ""):
+            with self.subTest(where=where):
+                self.assertEqual(self.run_it("setopt nounset; claude; codex", where).splitlines(),
+                                 self.run_it("claude; codex", where).splitlines())
+
     def test_subcommands_are_left_alone(self):
         self.assertEqual(self.run_it("claude mcp list", "herdr", True), "claude|||mcp list")
         self.assertEqual(self.run_it("codex plugin list", "herdr", True), "codex|||plugin list")

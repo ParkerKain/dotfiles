@@ -27,7 +27,7 @@ _agent_on_surface() { # _agent_on_surface claude|codex <args...>
 }
 
 claude() {
-  case "$1" in
+  case "${1-}" in
     # Subcommands take their own flags and start no session.
     accept-program|agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade)
       command claude "$@" ;;
@@ -36,10 +36,10 @@ claude() {
 }
 
 codex() {
-  case "$1" in
+  case "${1-}" in
     login|logout|mcp|plugin|features|update|doctor|completion) command codex "$@"; return ;;
   esac
-  if [[ -n "$HC_TERMINAL_SOCKET" && ${@[(Ie)--no-daemon]} -eq 0 ]]; then
+  if [[ -n "${HC_TERMINAL_SOCKET-}" && ${@[(Ie)--no-daemon]} -eq 0 ]]; then
     _agent_on_surface codex --no-daemon "$@"
   else
     _agent_on_surface codex "$@"
