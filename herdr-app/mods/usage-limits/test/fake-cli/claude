@@ -1,10 +1,11 @@
 #!/bin/sh
 # Test double for the claude CLI: a banner, an unrelated stream event, then
 # the control_response for the request it reads. HANG=1: never answers.
+# FAKE_SLEEP is how long it then stays, so a test can look for its own sleep and no other program's.
 echo "Welcome to fake claude"
 echo '{"type":"system","subtype":"init"}'
-if [ "$HANG" = "1" ]; then exec sleep 60; fi
+if [ "$HANG" = "1" ]; then exec sleep "${FAKE_SLEEP:-60}"; fi
 read -r line
 id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
 printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"subscription_type":"max","rate_limits":{"limits":[]}}}}\n' "$id"
-exec sleep 60
+exec sleep "${FAKE_SLEEP:-60}"

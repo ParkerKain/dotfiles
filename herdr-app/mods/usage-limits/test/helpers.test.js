@@ -35,11 +35,13 @@ test("claude helper: skips banner and system events, prints the control_response
 });
 
 test("claude helper: CLI that never answers → exit 1 after its tries and no leftover process", { timeout: 30000 }, () => {
-  const r = run("claude-usage.sh", { HERDR_USAGE_CLAUDE_BIN: FAKE, HANG: "1", HERDR_USAGE_CLAUDE_TRIES: "5" });
+  // A length no other program sleeps for: `pgrep -f "sleep 60"` also matched other sessions' commands.
+  const nap = "61.7391";
+  const r = run("claude-usage.sh", { HERDR_USAGE_CLAUDE_BIN: FAKE, HANG: "1", HERDR_USAGE_CLAUDE_TRIES: "5", FAKE_SLEEP: nap });
   assert.equal(r.status, 1);
   assert.equal(r.stdout, "");
   assert.ok(r.ms < 2000, `took ${r.ms} ms`);
-  assert.equal(alive("sleep 60"), false, "hung CLI left running");
+  assert.equal(alive(`sleep ${nap}`), false, "hung CLI left running");
 });
 
 // The mod or a quitting app can stop a helper mid-wait. Its scratch folder must go with it.
