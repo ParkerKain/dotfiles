@@ -65,7 +65,8 @@ TESTS = {"kit": "scripts/test", "dotfiles": "herdr-app/test/run"}
 PLUGINS = (("kit", "parker-work", "parker-kit", "plugins/parker-work"),
            ("kit", "parker-herdr", "parker-kit", "plugins/parker-herdr"),
            ("kit", "parker-roam", "parker-kit", "plugins/parker-roam"),
-           ("core", "parker-core", "parker-personal", "plugins/parker-core"))
+           ("core", "parker-core", "parker-personal", "plugins/parker-core"),
+           ("core", "parker-roam-core", "parker-personal", "plugins/parker-roam-core"))
 # Files a tool writes into installed copies or mod folders, never part of the source.
 TOOL_FILES = {"gpui-kit.d.ts", "jsconfig.json", "__pycache__", ".DS_Store"}
 # Commands that run the program named after them.
@@ -176,6 +177,8 @@ def check_plugin_fresh(ctx):
         version = (read_json(src / "plugin.json") or {}).get("version")
         key = f"{name}@{market}"
         fix = f"{kit}/scripts/install-work-plugins.sh" if kit else f"codex plugin add {key}"
+        if name == "parker-roam-core" and not kit:
+            fix = f"claude plugin update {key} --scope user"
         # Codex copies the plugin into a cache folder per version.
         cache = ctx.home / ".codex/plugins/cache" / market / name
         if cache.is_dir():

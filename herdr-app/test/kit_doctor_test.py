@@ -131,6 +131,14 @@ class PluginFreshCheck(Base):
         ctx = self.run_check("plugin-fresh")
         self.assertEqual(self.statuses(ctx, "plugin-fresh"), [("ok", "parker-work in Codex"), ("fail", "parker-herdr in Codex")])
 
+    def test_roam_core_is_checked_against_the_personal_marketplace(self):
+        self.repo("core", {"plugins/parker-roam-core/plugin.json": '{"version": "0.1.0"}'})
+        write(self.home / ".claude/plugins/installed_plugins.json", json.dumps({"plugins": {
+            "parker-roam-core@parker-personal": [{"installPath": str(self.home / "missing")}],
+        }}))
+        ctx = self.run_check("plugin-fresh")
+        self.assertIn(("fail", "parker-roam-core in Claude Code"), self.statuses(ctx, "plugin-fresh"))
+
     def test_a_missing_version_fails(self):
         write(self.src / "plugin.json", '{"version": "1.2.4"}')
         ctx = self.run_check("plugin-fresh")
