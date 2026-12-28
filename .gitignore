@@ -21,6 +21,7 @@ claude
 configstore
 tmuxinator
 zsh/devclarity-mac.zshrc
+zsh/mac-mini.zshrc
 .worktrees/
 !/herdr-app/mods/
 /herdr-app/settings.json

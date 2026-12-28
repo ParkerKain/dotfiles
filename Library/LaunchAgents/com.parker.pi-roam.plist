@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Opens Pi Roam at login and again every five minutes, so the Mac Mini's Pi server comes back after a
+     reboot, a crash or a quit. `open -g` does nothing when the app already runs. See docs/mac-mini.md. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.parker.pi-roam</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/open</string>
+    <string>-g</string>
+    <string>-a</string>
+    <string>Pi Roam</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>300</integer>
+</dict>
+</plist>

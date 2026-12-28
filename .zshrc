@@ -36,13 +36,13 @@ export BAT_THEME="Catppuccin Mocha"
 # LastPass CLI stays unlocked until logout or restart, not for one hour (the docked browser fills logins with it).
 export LPASS_AGENT_TIMEOUT=0
 
-# Set up Starship
-eval "$(starship init zsh)"
+# Set up Starship. Each tool below is skipped on a machine that doesn't have it (the Mac Mini).
+command -v starship >/dev/null && eval "$(starship init zsh)"
 
 # Set up direnv
-eval "$(direnv hook zsh)"
+command -v direnv >/dev/null && eval "$(direnv hook zsh)"
 
-. "$HOME/.cargo/env"
+[ -r "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
 export NVM_DIR="$HOME/.config/nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
@@ -51,7 +51,7 @@ export NVM_DIR="$HOME/.config/nvm"
 # . "$HOME/.local/bin/env"
 export PATH="/opt/homebrew/opt/postgresql@15/bin:$PATH"
 
-eval "$(rbenv init - zsh)"
+command -v rbenv >/dev/null && eval "$(rbenv init - zsh)"
 unset GEM_HOME
 export PATH=$PATH:$HOME/.maestro/bin
 

@@ -1,3 +1,5 @@
 font-size = 22
 font-family = "Iosevka Nerd Font Mono"
 theme = "Rose Pine Moon"
+# Shift+Enter adds a line in Claude Code and Codex instead of sending.
+keybind = shift+enter=text:\x1b\r

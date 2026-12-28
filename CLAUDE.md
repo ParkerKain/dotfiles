@@ -6,7 +6,7 @@ This repo has two CLAUDE.md files. This one describes the repo and stays out of 
 
 ## What this repo is
 
-Machine config for Parker's work Mac and his personal Omarchy machine. Most work happens in `herdr-app/`, the config for the Herdr desktop app on both machines. Agent-facing pieces (context, skills, the CLIs skills call, and the Herdr mods those skills drive) live in parker-agent-kit. The kit README's "What goes here versus dotfiles" section has the rule.
+Machine config for Parker's work Mac, his personal Omarchy machine and the Mac Mini that runs his personal Pi Roam server ([docs/mac-mini.md](docs/mac-mini.md)). Most work happens in `herdr-app/`, the config for the Herdr desktop app on both machines. Agent-facing pieces (context, skills, the CLIs skills call, and the Herdr mods those skills drive) live in parker-agent-kit. The kit README's "What goes here versus dotfiles" section has the rule.
 
 ## herdr-app
 
@@ -54,7 +54,7 @@ It runs the Python test discoveries, `node --test`, a syntax check of every mod 
 
 ## Keep-awake agent
 
-`Library/LaunchAgents/com.parker.caffeinate.plist` runs `caffeinate -di` at login and keeps it running, so the Mac doesn't idle-sleep and Herdr stays reachable remotely. `-d` also keeps the display on. `~/Library/LaunchAgents/com.parker.caffeinate.plist` links to it, and no install script makes that link. On a new Mac:
+`Library/LaunchAgents/com.parker.caffeinate.plist` runs `caffeinate -di` at login and keeps it running, so the Mac doesn't idle-sleep and Herdr stays reachable remotely. `-d` also keeps the display on. `~/Library/LaunchAgents/com.parker.caffeinate.plist` links to it, and no install script makes that link. `com.parker.pi-roam.plist` beside it keeps Pi Roam open on the Mac Mini and is linked the same way there. On a new Mac:
 
 ```sh
 ln -s ../../dotfiles/Library/LaunchAgents/com.parker.caffeinate.plist ~/Library/LaunchAgents/
