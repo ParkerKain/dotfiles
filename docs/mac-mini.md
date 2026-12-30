@@ -20,6 +20,12 @@ The Mac Mini is Parker's personal Pi Roam server. It runs its own Pi for persona
 - The Pi is signed in to Radius under the Personal organization with remote access on, so it also opens from any browser through Radius.
 - The Mini has 8 GB of memory. Each open session is a process of its own, so close sessions that are done.
 
+## Kept in step with the work Mac
+
+`roam-sync` in parker-plugins keeps the plugins, shortcuts and plugin settings of both Pis as its `roam/` folder says. What they share is in `roam/shared.toml`, and what differs is in one file per machine. A change merged to `main` in a plugin's repo is live on both Macs within about five minutes. `~/.config/parker/machine` holds this Mac's name, `mac-mini`. `roam-sync status` says what is wrong, and `roam-sync check` compares and changes nothing. The setup steps are in that folder's README.
+
+This repo is not part of the sync. Pull it by hand.
+
 ## The keep-open agent on a new Mac
 
 ```sh
